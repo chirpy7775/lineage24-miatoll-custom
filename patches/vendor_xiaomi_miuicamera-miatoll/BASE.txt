@@ -1,0 +1,4 @@
+path: vendor/xiaomi/miuicamera-miatoll
+upstream: https://github.com/PLugo-AI/vendor_xiaomi_miuicamera-miatoll
+branch: 17
+base: 11ed1d47faaa37a66a80dae8f6005e180b611b49

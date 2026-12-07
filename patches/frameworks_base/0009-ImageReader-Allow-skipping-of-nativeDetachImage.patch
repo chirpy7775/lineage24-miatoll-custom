@@ -1,0 +1,37 @@
+From 074e79c374295eaeb66e459476ff2bc937d929d7 Mon Sep 17 00:00:00 2001
+From: minaripenguin <minaripenguin@users.noreply.github.com>
+Date: Sun, 28 Jul 2024 21:01:24 +0800
+Subject: [PATCH 09/12] ImageReader: Allow skipping of nativeDetachImage
+
+* for leica/miui camera ports
+
+Signed-off-by: minaripenguin <minaripenguin@users.noreply.github.com>
+Signed-off-by: Pranav Vashi <neobuddy89@gmail.com>
+(cherry picked from commit 4aa1a36d18514b1b47be227af3cb05311d646394)
+---
+ core/java/android/media/ImageReader.java | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/core/java/android/media/ImageReader.java b/core/java/android/media/ImageReader.java
+index b26f4cc5732b..ad6e5d70f11b 100644
+--- a/core/java/android/media/ImageReader.java
++++ b/core/java/android/media/ImageReader.java
+@@ -37,6 +37,7 @@ import android.os.Build;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.os.ParcelFileDescriptor;
++import android.os.SystemProperties;
+ import android.os.Trace;
+ import android.view.Surface;
+ 
+@@ -909,7 +910,9 @@ public class ImageReader implements AutoCloseable {
+             throw new IllegalStateException("Image was already detached from this ImageReader");
+         }
+ 
+-        nativeDetachImage(image, mDetachThrowsIseOnly);
++        if (!SystemProperties.getBoolean("persist.sys.cam.skip_detach_image", false)) {
++            nativeDetachImage(image, mDetachThrowsIseOnly);
++        }
+         si.clearSurfacePlanes();
+         si.mPlanes = null;
+         si.setDetached(true);

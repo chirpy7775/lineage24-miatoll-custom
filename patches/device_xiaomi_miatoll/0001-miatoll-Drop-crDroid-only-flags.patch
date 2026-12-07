@@ -1,0 +1,30 @@
+From c597ef56fa6b5238b90239567d8cbb3a211426ba Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Fri, 4 Dec 2026 21:18:04 +0300
+Subject: [PATCH] miatoll: Drop crDroid-only flags
+
+Dolby, DolbyVision, ViPER4AndroidFX, OEM app and face unlock are
+crDroid extras that are not available in LineageOS. Keep only the
+custom volume tables, which are device audio tuning.
+---
+ lineage_miatoll.mk | 9 ---------
+ 1 file changed, 9 deletions(-)
+
+diff --git a/lineage_miatoll.mk b/lineage_miatoll.mk
+index 8c76291..30b4705 100644
+--- a/lineage_miatoll.mk
++++ b/lineage_miatoll.mk
+@@ -32,13 +32,4 @@ PRODUCT_BUILD_PROP_OVERRIDES += \
+     BuildFingerprint=Redmi/miatoll_global/miatoll:12/RKQ1.211019.001/V14.0.3.0.SJZMIXM:user/release-keys
+ 
+ # Flags
+-TARGET_INCLUDES_OEM_App := true
+-TARGET_INCLUDES_DolbyVision := true
+ TARGET_INCLUDES_CUSTOM_VOLUMES := true
+-TARGET_INCLUDES_ViperFX := true
+-TARGET_INCLUDES_DOLBY := true
+-
+-# crDroid Flags
+-# Face unlock 
+-TARGET_FACE_UNLOCK_SUPPORTED := true
+-

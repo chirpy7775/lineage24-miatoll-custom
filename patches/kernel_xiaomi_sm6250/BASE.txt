@@ -1,0 +1,4 @@
+path: kernel/xiaomi/sm6250
+upstream: https://github.com/swiitchOFF-miatoll/kernel_xiaomi_sm6250
+branch: 17
+base: 606346b0b53bd04582a20c7cd946e3c075245719

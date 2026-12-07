@@ -1,0 +1,84 @@
+From 75e24ca7d54d2899b262a2cfc7f3194cac537325 Mon Sep 17 00:00:00 2001
+From: bengris32 <bengris32@protonmail.ch>
+Date: Sat, 7 Dec 2024 14:20:58 +0000
+Subject: [PATCH 2/9] CameraProviderExtension: Inject strength in
+ fixupTorchStrengthTags
+
+Change-Id: Ic56c0896aed0788980e48efb3f7aefa31ff444f7
+Signed-off-by: bengris32 <bengris32@protonmail.ch>
+Signed-off-by: Pranav Vashi <neobuddy89@gmail.com>
+(cherry picked from commit ac9c0848fcfab87cf9c36f562e1b39a1e3161516)
+---
+ .../common/CameraProviderExtension.cpp        |  6 +++--
+ .../common/CameraProviderManager.cpp          | 23 ++++---------------
+ 2 files changed, 9 insertions(+), 20 deletions(-)
+
+diff --git a/services/camera/libcameraservice/common/CameraProviderExtension.cpp b/services/camera/libcameraservice/common/CameraProviderExtension.cpp
+index fe7b9f3160..8bb171e7c2 100644
+--- a/services/camera/libcameraservice/common/CameraProviderExtension.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderExtension.cpp
+@@ -23,11 +23,13 @@ bool supportsTorchStrengthControlExt() {
+ }
+ 
+ int32_t getTorchDefaultStrengthLevelExt() {
+-    return 0;
++    // Without extension, assume only one level of torch strength
++    return 1;
+ }
+ 
+ int32_t getTorchMaxStrengthLevelExt() {
+-    return 0;
++    // Without extension, assume only one level of torch strength
++    return 1;
+ }
+ 
+ int32_t getTorchStrengthLevelExt() {
+diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+index 6654275149..f2e464741e 100644
+--- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+@@ -1757,8 +1757,8 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::fixupTorchStrengthTag
+     status_t res = OK;
+     auto& c = mCameraCharacteristics;
+     auto flashInfoStrengthDefaultLevelEntry = c.find(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL);
+-    if (flashInfoStrengthDefaultLevelEntry.count == 0) {
+-        int32_t flashInfoStrengthDefaultLevel = 1;
++    if (flashInfoStrengthDefaultLevelEntry.count == 0 || supportsTorchStrengthControlExt()) {
++        int32_t flashInfoStrengthDefaultLevel = getTorchDefaultStrengthLevelExt();
+         res = c.update(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL,
+                 &flashInfoStrengthDefaultLevel, 1);
+         if (res != OK) {
+@@ -1768,8 +1768,8 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::fixupTorchStrengthTag
+         }
+     }
+     auto flashInfoStrengthMaximumLevelEntry = c.find(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
+-    if (flashInfoStrengthMaximumLevelEntry.count == 0) {
+-        int32_t flashInfoStrengthMaximumLevel = 1;
++    if (flashInfoStrengthMaximumLevelEntry.count == 0 || supportsTorchStrengthControlExt()) {
++        int32_t flashInfoStrengthMaximumLevel = getTorchMaxStrengthLevelExt();
+         res = c.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL,
+                 &flashInfoStrengthMaximumLevel, 1);
+         if (res != OK) {
+@@ -3697,21 +3697,8 @@ status_t CameraProviderManager::getCameraCharacteristicsLocked(const std::string
+         const CameraCompatibilityInfo& compatInfo) const {
+     auto deviceInfo = findDeviceInfoLocked(id);
+     if (deviceInfo != nullptr) {
+-        status_t res = deviceInfo->getCameraCharacteristics(overrideForPerfClass, characteristics,
++        return deviceInfo->getCameraCharacteristics(overrideForPerfClass, characteristics,
+                  compatInfo);
+-        if (deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt()) {
+-            int32_t maxTorchStrength = getTorchMaxStrengthLevelExt();
+-            int32_t defaultTorchStrength = getTorchDefaultStrengthLevelExt();
+-            // if max strength level > 0, means the device supports
+-            // strength level controllable torch.
+-            if (maxTorchStrength > 0) {
+-                characteristics->update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL,
+-                        &maxTorchStrength, 1);
+-                characteristics->update(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL,
+-                        &defaultTorchStrength, 1);
+-            }
+-        }
+-        return res;
+     }
+ 
+     // Find hidden physical camera characteristics

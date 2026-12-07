@@ -1,0 +1,25 @@
+From c47125ae2154f4378b4a4a1e2c3ccdf7583416b8 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 11:57:33 +0300
+Subject: [PATCH 07/16] sm6250-common: hotspotmanager: Fix Settings category
+ key
+
+Network & internet injects tiles from category.ia.wireless
+(CategoryKey.CATEGORY_NETWORK), not category.ia.network.
+---
+ hotspotmanager/AndroidManifest.xml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/hotspotmanager/AndroidManifest.xml b/hotspotmanager/AndroidManifest.xml
+index b8d194b..2fcd271 100755
+--- a/hotspotmanager/AndroidManifest.xml
++++ b/hotspotmanager/AndroidManifest.xml
+@@ -23,7 +23,7 @@
+             </intent-filter>
+             <meta-data
+                 android:name="com.android.settings.category"
+-                android:value="com.android.settings.category.ia.network" />
++                android:value="com.android.settings.category.ia.wireless" />
+             <meta-data
+                 android:name="com.android.settings.title"
+                 android:resource="@string/app_title" />

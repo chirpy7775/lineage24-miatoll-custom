@@ -1,0 +1,9 @@
+# Save as %USERPROFILE%\.wslconfig (then: wsl --shutdown). Adjust to your machine.
+[wsl2]
+memory=72GB
+processors=28
+swap=32GB
+
+[experimental]
+sparseVhd=true
+autoMemoryReclaim=gradual

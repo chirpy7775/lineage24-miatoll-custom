@@ -1,0 +1,196 @@
+From 8d2e1b32bd8969679807be1588e76bed5a9c9180 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 22:24:16 +0300
+Subject: [PATCH 1/3] miuicamera-miatoll: Isolate MIUICamera from the platform
+
+MIUICamera ("Universal-5.0-Beta7.3") and MIUIExtraPhoto are modified
+third-party builds, re-signed with AOSP test keys. Run them as ordinary
+privileged apps signed with their own key:
+
+- SELinux: priv_app instead of platform_app; drop executing files from
+  app data.
+- Privileged permissions: only SYSTEM_CAMERA and the compat-change
+  logging ones; explicitly deny WRITE_SECURE_SETTINGS,
+  INTERACT_ACROSS_USERS, START_ACTIVITIES_FROM_BACKGROUND and
+  WRITE_MEDIA_STORAGE.
+- Drop the unused Mimoji permissions.
+---
+ configs/privapp-permissions-mimoji.xml        | 12 -------
+ configs/privapp-permissions-miuicamera.xml    | 20 ++++++-----
+ .../privapp-permissions-miuiextraphoto.xml    | 12 +++----
+ device.mk                                     |  1 -
+ sepolicy/vendor/hal_camera_default.te         |  3 +-
+ sepolicy/vendor/platform_app.te               | 36 -------------------
+ sepolicy/vendor/priv_app.te                   | 21 +++++++++++
+ 7 files changed, 39 insertions(+), 66 deletions(-)
+ delete mode 100644 configs/privapp-permissions-mimoji.xml
+ delete mode 100644 sepolicy/vendor/platform_app.te
+ create mode 100644 sepolicy/vendor/priv_app.te
+
+diff --git a/configs/privapp-permissions-mimoji.xml b/configs/privapp-permissions-mimoji.xml
+deleted file mode 100644
+index bcf8689..0000000
+--- a/configs/privapp-permissions-mimoji.xml
++++ /dev/null
+@@ -1,12 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<permissions>
+-
+-    <privapp-permissions package="com.xiaomi.mimoji">
+-        <permission name="android.permission.CAMERA"/>
+-        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
+-        <permission name="android.permission.WRITE_MEDIA_STORAGE"/>
+-        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
+-        <permission name="android.permission.PACKAGE_USAGE_STATS"/>
+-    </privapp-permissions>
+-
+-</permissions>
+diff --git a/configs/privapp-permissions-miuicamera.xml b/configs/privapp-permissions-miuicamera.xml
+index ebd46bb..cd668aa 100644
+--- a/configs/privapp-permissions-miuicamera.xml
++++ b/configs/privapp-permissions-miuicamera.xml
+@@ -1,15 +1,19 @@
+ <?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++
++    MIUICamera is a modified third-party build: it is signed with its own key
++    (no platform signature permissions) and only gets the privileged
++    permissions it needs to use the cameras.
++-->
+ <permissions>
+     <privapp-permissions package="com.android.camera">
+-        <permission name="android.permission.WRITE_MEDIA_STORAGE" />
+-        <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+-        <permission name="android.permission.INTERACT_ACROSS_USERS" />
+-        <permission name="mediatek.permission.ACCESS_APU_SYS" />
++        <permission name="android.permission.SYSTEM_CAMERA" />
+         <permission name="android.permission.LOG_COMPAT_CHANGE" />
+         <permission name="android.permission.READ_COMPAT_CHANGE_CONFIG" />
+-        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+-        <permission name="android.permission.SYSTEM_CAMERA" />
+-        <permission name="android.permission.PACKAGE_USAGE_STATS"/>
+-        <permission name="android.permission.TURN_SCREEN_ON" />
++        <deny-permission name="android.permission.INTERACT_ACROSS_USERS" />
++        <deny-permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
++        <deny-permission name="android.permission.WRITE_SECURE_SETTINGS" />
+     </privapp-permissions>
+ </permissions>
+diff --git a/configs/privapp-permissions-miuiextraphoto.xml b/configs/privapp-permissions-miuiextraphoto.xml
+index d90ce82..67e89ff 100644
+--- a/configs/privapp-permissions-miuiextraphoto.xml
++++ b/configs/privapp-permissions-miuiextraphoto.xml
+@@ -1,12 +1,10 @@
+ <?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
+ <permissions>
+-
+     <privapp-permissions package="com.miui.extraphoto">
+-        <!-- Storage -->
+-        <permission name="android.permission.READ_EXTERNAL_STORAGE" />
+-        <permission name="android.permission.WRITE_EXTERNAL_STORAGE" />
+-        <permission name="android.permission.ACCESS_MEDIA_LOCATION" />
+-        <permission name="android.permission.WRITE_MEDIA_STORAGE" />
++        <deny-permission name="android.permission.WRITE_MEDIA_STORAGE" />
+     </privapp-permissions>
+-
+ </permissions>
+diff --git a/device.mk b/device.mk
+index 6a5481e..426569e 100644
+--- a/device.mk
++++ b/device.mk
+@@ -9,7 +9,6 @@ $(call inherit-product, vendor/xiaomi/miuicamera-miatoll/miuicamera-miatoll-vend
+ 
+ # Priv-app permission
+ PRODUCT_COPY_FILES += \
+-    $(LOCAL_PATH)/configs/privapp-permissions-mimoji.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-mimoji.xml \
+     $(LOCAL_PATH)/configs/privapp-permissions-miuicamera.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-miuicamera.xml \
+     $(LOCAL_PATH)/configs/privapp-permissions-miuiextraphoto.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-miuiextraphoto.xml
+ 
+diff --git a/sepolicy/vendor/hal_camera_default.te b/sepolicy/vendor/hal_camera_default.te
+index 988ccd2..2e900df 100644
+--- a/sepolicy/vendor/hal_camera_default.te
++++ b/sepolicy/vendor/hal_camera_default.te
+@@ -9,8 +9,7 @@ add_hwservice(hal_camera_server, vendor_hal_camerapostproc_xiaomi_hwservice)
+ binder_call(vendor_hal_camerapostproc_xiaomi_client, vendor_hal_camerapostproc_xiaomi_server)
+ binder_call(vendor_hal_camerapostproc_xiaomi_server, vendor_hal_camerapostproc_xiaomi_client)
+ 
+-binder_call(hal_camera_default, platform_app)
+-binder_call(hal_camera_default, platform_app_36)
++binder_call(hal_camera_default, priv_app)
+ 
+ # Allow camera to read over /dev/adsprpc-smd-secure
+ allow hal_camera_default vendor_xdsp_device:chr_file r_file_perms;
+diff --git a/sepolicy/vendor/platform_app.te b/sepolicy/vendor/platform_app.te
+deleted file mode 100644
+index 9ccad42..0000000
+--- a/sepolicy/vendor/platform_app.te
++++ /dev/null
+@@ -1,36 +0,0 @@
+-hal_client_domain(platform_app, vendor_hal_camerapostproc_xiaomi)
+-hal_client_domain(platform_app_36, vendor_hal_camerapostproc_xiaomi)
+-
+-binder_use(platform_app)
+-binder_use(platform_app_36)
+-binder_call(platform_app, hal_camera_default)
+-binder_call(platform_app_36, hal_camera_default)
+-binder_call(platform_app, vendor_hal_camerapostproc_xiaomi)
+-binder_call(platform_app_36, vendor_hal_camerapostproc_xiaomi)
+-allow platform_app vendor_hal_camerapostproc_xiaomi_hwservice:hwservice_manager find;
+-allow platform_app_36 vendor_hal_camerapostproc_xiaomi_hwservice:hwservice_manager find;
+-allow platform_app vendor_hal_misys_hwservice:hwservice_manager find;
+-allow platform_app_36 vendor_hal_misys_hwservice:hwservice_manager find;
+-
+-allow platform_app adsprpcd_file:dir { open read search };
+-allow platform_app_36 adsprpcd_file:dir { open read search };
+-allow platform_app vendor_xdsp_device:chr_file { ioctl open read write };
+-allow platform_app_36 vendor_xdsp_device:chr_file { ioctl open read write };
+-allow platform_app vendor_qdsp_device:chr_file { ioctl open read write };
+-allow platform_app_36 vendor_qdsp_device:chr_file { ioctl open read write };
+-
+-allow platform_app vendor_camera_data_file:dir { append map r_dir_perms write };
+-allow platform_app_36 vendor_camera_data_file:dir { append map r_dir_perms write };
+-allow platform_app vendor_camera_data_file:file { getattr open read };
+-allow platform_app_36 vendor_camera_data_file:file { getattr open read };
+-
+-allow platform_app app_data_file:file execute;
+-allow platform_app_36 app_data_file:file execute;
+-
+-# Properties
+-get_prop(platform_app, vendor_audio_prop)
+-get_prop(platform_app_36, vendor_audio_prop)
+-get_prop(platform_app, vendor_display_prop)
+-get_prop(platform_app_36, vendor_display_prop)
+-get_prop(platform_app, vendor_fingerprint_prop)
+-get_prop(platform_app_36, vendor_fingerprint_prop)
+diff --git a/sepolicy/vendor/priv_app.te b/sepolicy/vendor/priv_app.te
+new file mode 100644
+index 0000000..0adff8e
+--- /dev/null
++++ b/sepolicy/vendor/priv_app.te
+@@ -0,0 +1,21 @@
++# MIUICamera / MIUIExtraPhoto (signed with their own key, so priv_app)
++hal_client_domain(priv_app, vendor_hal_camerapostproc_xiaomi)
++
++binder_use(priv_app)
++binder_call(priv_app, hal_camera_default)
++binder_call(priv_app, vendor_hal_camerapostproc_xiaomi)
++allow priv_app vendor_hal_camerapostproc_xiaomi_hwservice:hwservice_manager find;
++allow priv_app vendor_hal_misys_hwservice:hwservice_manager find;
++
++allow priv_app adsprpcd_file:dir { open read search };
++allow priv_app vendor_xdsp_device:chr_file { ioctl open read write };
++allow priv_app vendor_qdsp_device:chr_file { ioctl open read write };
++
++allow priv_app vendor_camera_data_file:dir { append map r_dir_perms write };
++allow priv_app vendor_camera_data_file:file { getattr open read };
++
++
++# Properties
++get_prop(priv_app, vendor_audio_prop)
++get_prop(priv_app, vendor_display_prop)
++get_prop(priv_app, vendor_fingerprint_prop)

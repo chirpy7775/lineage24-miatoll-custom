@@ -1,0 +1,93 @@
+From 29d33e06680cc177a017d4313d850d49b6eaeda3 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 02:33:08 +0300
+Subject: [PATCH 01/11] scripts: Fix sign-file and extract-cert build with
+ BoringSSL
+
+lineage-24.0 builds kernel host tools against BoringSSL from
+prebuilts/kernel-build-tools, which has no ENGINE API. Compile out
+the PKCS#11 (ENGINE) paths there; signing with a key file is
+unaffected.
+---
+ scripts/extract-cert.c | 10 ++++++++++
+ scripts/sign-file.c    | 12 +++++++++++-
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/scripts/extract-cert.c b/scripts/extract-cert.c
+index dd1a4bd706a2..896ae13f4edf 100644
+--- a/scripts/extract-cert.c
++++ b/scripts/extract-cert.c
+@@ -21,7 +21,13 @@
+ #include <openssl/bio.h>
+ #include <openssl/pem.h>
+ #include <openssl/err.h>
++#include <openssl/opensslv.h>
++#if defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ENGINE)
++#define OPENSSL_NO_ENGINE
++#endif
++#ifndef OPENSSL_NO_ENGINE
+ #include <openssl/engine.h>
++#endif
+ 
+ /*
+  * OpenSSL 3.0 deprecates the OpenSSL's ENGINE API.
+@@ -119,6 +125,7 @@ int main(int argc, char **argv)
+ 		fclose(f);
+ 		exit(0);
+ 	} else if (!strncmp(cert_src, "pkcs11:", 7)) {
++#ifndef OPENSSL_NO_ENGINE
+ 		ENGINE *e;
+ 		struct {
+ 			const char *cert_id;
+@@ -141,6 +148,9 @@ int main(int argc, char **argv)
+ 		ENGINE_ctrl_cmd(e, "LOAD_CERT_CTRL", 0, &parms, NULL, 1);
+ 		ERR(!parms.cert, "Get X.509 from PKCS#11");
+ 		write_cert(parms.cert);
++#else
++		ERR(1, "PKCS#11 not supported by this OpenSSL");
++#endif
+ 	} else {
+ 		BIO *b;
+ 		X509 *x509;
+diff --git a/scripts/sign-file.c b/scripts/sign-file.c
+index 12acc70e5a7a..8b44c060c70e 100644
+--- a/scripts/sign-file.c
++++ b/scripts/sign-file.c
+@@ -22,12 +22,17 @@
+ #include <getopt.h>
+ #include <err.h>
+ #include <arpa/inet.h>
+-#include <openssl/opensslv.h>
+ #include <openssl/bio.h>
+ #include <openssl/evp.h>
+ #include <openssl/pem.h>
+ #include <openssl/err.h>
++#include <openssl/opensslv.h>
++#if defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ENGINE)
++#define OPENSSL_NO_ENGINE
++#endif
++#ifndef OPENSSL_NO_ENGINE
+ #include <openssl/engine.h>
++#endif
+ 
+ /*
+  * OpenSSL 3.0 deprecates the OpenSSL's ENGINE API.
+@@ -144,6 +149,7 @@ static EVP_PKEY *read_private_key(const char *private_key_name)
+ 	EVP_PKEY *private_key;
+ 
+ 	if (!strncmp(private_key_name, "pkcs11:", 7)) {
++#ifndef OPENSSL_NO_ENGINE
+ 		ENGINE *e;
+ 
+ 		ENGINE_load_builtin_engines();
+@@ -160,6 +166,10 @@ static EVP_PKEY *read_private_key(const char *private_key_name)
+ 		private_key = ENGINE_load_private_key(e, private_key_name,
+ 						      NULL, NULL);
+ 		ERR(!private_key, "%s", private_key_name);
++#else
++		ERR(1, "PKCS#11 not supported by this OpenSSL");
++		private_key = NULL;
++#endif
+ 	} else {
+ 		BIO *b;
+ 

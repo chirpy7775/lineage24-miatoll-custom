@@ -1,0 +1,406 @@
+From 1ecb734a6fb941802f6083c8921d54d42a8228b3 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 12:38:15 +0300
+Subject: [PATCH 08/16] sm6250-common: hotspotmanager: Keep only devices and
+ access control
+
+Network options (on/off, hidden network, channel, auto-off) now live
+on the Wi-Fi hotspot settings page, which also opens this screen from
+"Connected devices". Drop the Network & internet tile and protect the
+activity with NETWORK_SETTINGS.
+---
+ hotspotmanager/AndroidManifest.xml            |  16 +-
+ hotspotmanager/res/values-ru/strings.xml      |   6 +-
+ hotspotmanager/res/values/strings.xml         |   6 +-
+ hotspotmanager/res/xml/hotspot_main.xml       |  36 ----
+ .../org/lineageos/hotspot/MainFragment.java   | 167 ++----------------
+ 5 files changed, 21 insertions(+), 210 deletions(-)
+
+diff --git a/hotspotmanager/AndroidManifest.xml b/hotspotmanager/AndroidManifest.xml
+index 2fcd271..2078f60 100755
+--- a/hotspotmanager/AndroidManifest.xml
++++ b/hotspotmanager/AndroidManifest.xml
+@@ -17,22 +17,8 @@
+             android:name=".HotspotActivity"
+             android:exported="true"
+             android:label="@string/app_title"
++            android:permission="android.permission.NETWORK_SETTINGS"
+             android:launchMode="singleTask">
+-            <intent-filter>
+-                <action android:name="com.android.settings.action.IA_SETTINGS" />
+-            </intent-filter>
+-            <meta-data
+-                android:name="com.android.settings.category"
+-                android:value="com.android.settings.category.ia.wireless" />
+-            <meta-data
+-                android:name="com.android.settings.title"
+-                android:resource="@string/app_title" />
+-            <meta-data
+-                android:name="com.android.settings.summary"
+-                android:resource="@string/app_summary" />
+-            <meta-data
+-                android:name="com.android.settings.icon"
+-                android:resource="@drawable/ic_hotspot" />
+         </activity>
+ 
+         <receiver
+diff --git a/hotspotmanager/res/values-ru/strings.xml b/hotspotmanager/res/values-ru/strings.xml
+index cc57940..6fc77a8 100755
+--- a/hotspotmanager/res/values-ru/strings.xml
++++ b/hotspotmanager/res/values-ru/strings.xml
+@@ -1,12 +1,12 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <!-- SPDX-License-Identifier: Apache-2.0 -->
+ <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+-    <string name="app_title">Управление точкой доступа</string>
++    <string name="app_title">Подключённые устройства</string>
+     <string name="app_summary">Подключённые устройства, доступ, скрытая сеть</string>
+     <string name="use_hotspot">Использовать точку доступа Wi‑Fi</string>
+ 
+-    <string name="category_devices">Подключённые устройства</string>
+-    <string name="category_devices_count">Подключённые устройства (<xliff:g id="n">%1$d</xliff:g>)</string>
++    <string name="category_devices">Сейчас подключены</string>
++    <string name="category_devices_count">Сейчас подключены (<xliff:g id="n">%1$d</xliff:g>)</string>
+     <string name="hotspot_off_hint">Включите точку доступа, чтобы видеть устройства</string>
+     <string name="hotspot_starting">Точка доступа запускается…</string>
+     <string name="no_devices">Нет подключённых устройств</string>
+diff --git a/hotspotmanager/res/values/strings.xml b/hotspotmanager/res/values/strings.xml
+index 85cbd8e..68af424 100755
+--- a/hotspotmanager/res/values/strings.xml
++++ b/hotspotmanager/res/values/strings.xml
+@@ -1,12 +1,12 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <!-- SPDX-License-Identifier: Apache-2.0 -->
+ <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+-    <string name="app_title">Hotspot manager</string>
++    <string name="app_title">Connected devices</string>
+     <string name="app_summary">Connected devices, access control, hidden network</string>
+     <string name="use_hotspot">Use Wi‑Fi hotspot</string>
+ 
+-    <string name="category_devices">Connected devices</string>
+-    <string name="category_devices_count">Connected devices (<xliff:g id="n">%1$d</xliff:g>)</string>
++    <string name="category_devices">Connected now</string>
++    <string name="category_devices_count">Connected now (<xliff:g id="n">%1$d</xliff:g>)</string>
+     <string name="hotspot_off_hint">Turn on the hotspot to see connected devices</string>
+     <string name="hotspot_starting">Hotspot is starting…</string>
+     <string name="no_devices">No devices connected</string>
+diff --git a/hotspotmanager/res/xml/hotspot_main.xml b/hotspotmanager/res/xml/hotspot_main.xml
+index 875e6ec..d4b5891 100755
+--- a/hotspotmanager/res/xml/hotspot_main.xml
++++ b/hotspotmanager/res/xml/hotspot_main.xml
+@@ -3,10 +3,6 @@
+ <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:app="http://schemas.android.com/apk/res-auto">
+ 
+-    <com.android.settingslib.widget.MainSwitchPreference
+-        android:key="hotspot_switch"
+-        android:title="@string/use_hotspot" />
+-
+     <PreferenceCategory
+         android:key="devices"
+         android:title="@string/category_devices"
+@@ -43,33 +39,6 @@
+             app:iconSpaceReserved="false" />
+     </PreferenceCategory>
+ 
+-    <PreferenceCategory
+-        android:key="network"
+-        android:title="@string/category_network"
+-        app:iconSpaceReserved="false">
+-
+-        <SwitchPreferenceCompat
+-            android:key="hidden"
+-            android:title="@string/hidden_title"
+-            android:summary="@string/hidden_summary"
+-            android:persistent="false"
+-            app:iconSpaceReserved="false" />
+-
+-        <ListPreference
+-            android:key="channel"
+-            android:title="@string/channel_title"
+-            android:dialogTitle="@string/channel_title"
+-            android:persistent="false"
+-            app:iconSpaceReserved="false" />
+-
+-        <ListPreference
+-            android:key="auto_off"
+-            android:title="@string/auto_off_title"
+-            android:dialogTitle="@string/auto_off_title"
+-            android:persistent="false"
+-            app:iconSpaceReserved="false" />
+-    </PreferenceCategory>
+-
+     <PreferenceCategory
+         android:key="notifications"
+         android:title="@string/category_notifications"
+@@ -82,9 +51,4 @@
+             android:persistent="false"
+             app:iconSpaceReserved="false" />
+     </PreferenceCategory>
+-
+-    <com.android.settingslib.widget.FooterPreference
+-        android:key="footer"
+-        android:title="@string/footer_text"
+-        android:selectable="false" />
+ </PreferenceScreen>
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/MainFragment.java b/hotspotmanager/src/org/lineageos/hotspot/MainFragment.java
+index 7c95d94..2badb4a 100755
+--- a/hotspotmanager/src/org/lineageos/hotspot/MainFragment.java
++++ b/hotspotmanager/src/org/lineageos/hotspot/MainFragment.java
+@@ -10,7 +10,6 @@ import android.os.Bundle;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.text.format.DateUtils;
+-import android.util.SparseIntArray;
+ import android.widget.Toast;
+ 
+ import androidx.preference.ListPreference;
+@@ -19,16 +18,17 @@ import androidx.preference.PreferenceCategory;
+ import androidx.preference.PreferenceFragmentCompat;
+ import androidx.preference.SwitchPreferenceCompat;
+ 
+-import com.android.settingslib.widget.MainSwitchPreference;
+-
+ import java.util.ArrayList;
+ import java.util.List;
+ 
++/**
++ * Connected devices of the Wi-Fi hotspot and access control. Opened from
++ * Settings > Network & internet > Hotspot & tethering > Wi-Fi hotspot > Connected devices;
++ * network options (name, password, band, channel, hidden, auto-off) live on that page.
++ */
+ public class MainFragment extends PreferenceFragmentCompat
+         implements HotspotController.Listener, HotspotActivity.Titled {
+ 
+-    private static final long[] AUTO_OFF_MS = {
+-            0, 5 * 60_000L, 10 * 60_000L, 30 * 60_000L, 60 * 60_000L, 120 * 60_000L};
+     private static final int[] MAX_CLIENT_STEPS = {1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25};
+ 
+     private HotspotController mHc;
+@@ -41,17 +41,12 @@ public class MainFragment extends PreferenceFragmentCompat
+         }
+     };
+ 
+-    private MainSwitchPreference mSwitch;
+     private PreferenceCategory mDevices;
+     private SwitchPreferenceCompat mAllowlist;
+     private Preference mAllowed;
+     private Preference mBlocked;
+     private ListPreference mMaxClients;
+-    private SwitchPreferenceCompat mHidden;
+-    private ListPreference mChannel;
+-    private ListPreference mAutoOff;
+     private SwitchPreferenceCompat mNotifyNew;
+-    private boolean mUpdating;
+ 
+     @Override
+     public CharSequence getTitle() {
+@@ -63,33 +58,25 @@ public class MainFragment extends PreferenceFragmentCompat
+         setPreferencesFromResource(R.xml.hotspot_main, rootKey);
+         mHc = HotspotController.get(requireContext());
+ 
+-        mSwitch = findPreference("hotspot_switch");
+         mDevices = findPreference("devices");
+         mAllowlist = findPreference("allowlist_mode");
+         mAllowed = findPreference("allowed_list");
+         mBlocked = findPreference("blocked_list");
+         mMaxClients = findPreference("max_clients");
+-        mHidden = findPreference("hidden");
+-        mChannel = findPreference("channel");
+-        mAutoOff = findPreference("auto_off");
+         mNotifyNew = findPreference("notify_new");
+ 
+-        mSwitch.addOnSwitchChangeListener((button, checked) -> {
+-            if (!mUpdating) mHc.setHotspotEnabled(checked);
+-        });
+-
+         mAllowlist.setOnPreferenceChangeListener((p, v) -> {
+-            boolean on = (Boolean) v;
+-            if (on) {
++            if ((Boolean) v) {
+                 new AlertDialog.Builder(requireContext())
+                         .setTitle(R.string.allowlist_mode_title)
+                         .setMessage(R.string.allowlist_confirm)
+-                        .setPositiveButton(R.string.turn_on, (d, w) -> apply(mHc.setAllowlistMode(true)))
++                        .setPositiveButton(R.string.turn_on,
++                                (d, w) -> apply(mHc.setAllowlistMode(true)))
+                         .setNegativeButton(android.R.string.cancel, null)
+                         .show();
+-                return false;
++            } else {
++                apply(mHc.setAllowlistMode(false));
+             }
+-            apply(mHc.setAllowlistMode(false));
+             return false;
+         });
+         mAllowed.setOnPreferenceClickListener(p -> {
+@@ -104,21 +91,6 @@ public class MainFragment extends PreferenceFragmentCompat
+             apply(mHc.setMaxClients(Integer.parseInt((String) v)));
+             return false;
+         });
+-        mHidden.setOnPreferenceChangeListener((p, v) -> {
+-            if (apply(mHc.setHidden((Boolean) v))) offerRestart();
+-            return false;
+-        });
+-        mChannel.setOnPreferenceChangeListener((p, v) -> {
+-            String[] bc = ((String) v).split(":");
+-            if (apply(mHc.setChannel(Integer.parseInt(bc[0]), Integer.parseInt(bc[1])))) {
+-                offerRestart();
+-            }
+-            return false;
+-        });
+-        mAutoOff.setOnPreferenceChangeListener((p, v) -> {
+-            apply(mHc.setAutoOff(Long.parseLong((String) v)));
+-            return false;
+-        });
+         mNotifyNew.setOnPreferenceChangeListener((p, v) -> {
+             mHc.setNotifyNewDevices((Boolean) v);
+             return true;
+@@ -146,53 +118,27 @@ public class MainFragment extends PreferenceFragmentCompat
+         if (isResumed()) refresh();
+     }
+ 
+-    private boolean apply(boolean ok) {
++    private void apply(boolean ok) {
+         if (!ok) Toast.makeText(requireContext(), R.string.apply_failed, Toast.LENGTH_SHORT).show();
+         refresh();
+-        return ok;
+     }
+ 
+-    /** Hidden SSID and channel only take effect when the AP restarts. */
+-    private void offerRestart() {
+-        if (!mHc.isEnabled()) return;
+-        new AlertDialog.Builder(requireContext())
+-                .setTitle(R.string.restart_title)
+-                .setMessage(R.string.restart_message)
+-                .setPositiveButton(R.string.restart_now, (d, w) -> mHc.restartHotspot())
+-                .setNegativeButton(R.string.later, null)
+-                .show();
+-    }
+-
+-    // ------------------------------------------------------------------ refresh
+-
+     private void refresh() {
+-        mUpdating = true;
+         SoftApConfiguration cfg = mHc.getConfig();
+-
+-        mSwitch.setChecked(mHc.isEnabled());
+-        mSwitch.setEnabled(!mHc.isTransitioning());
+-
+         refreshDevices();
+ 
+         boolean control = mHc.canControlClients();
+         boolean allowlist = cfg.isClientControlByUserEnabled();
+         mAllowlist.setChecked(allowlist);
+         mAllowlist.setEnabled(control);
++        if (!control && mHc.getMaxSupportedClients() > 0) {
++            mAllowlist.setSummary(R.string.not_supported);
++        }
+         mAllowed.setVisible(allowlist);
+         mAllowed.setSummary(countSummary(cfg.getAllowedClientList().size()));
+         mBlocked.setSummary(countSummary(cfg.getBlockedClientList().size()));
+-        mBlocked.setEnabled(control);
+-        mMaxClients.setEnabled(control);
+-        if (!control) {
+-            mAllowlist.setSummary(R.string.not_supported);
+-        }
+-
+         refreshMaxClients(cfg);
+-        mHidden.setChecked(cfg.isHiddenSsid());
+-        refreshChannel(cfg);
+-        refreshAutoOff(cfg);
+         mNotifyNew.setChecked(mHc.isNotifyNewDevicesEnabled());
+-        mUpdating = false;
+     }
+ 
+     private void refreshDevices() {
+@@ -269,89 +215,4 @@ public class MainFragment extends PreferenceFragmentCompat
+                 ? getResources().getQuantityString(R.plurals.devices_count, cur, cur)
+                 : getString(R.string.max_clients_unlimited));
+     }
+-
+-    private static String bandName(android.content.Context ctx, int band) {
+-        switch (band) {
+-            case SoftApConfiguration.BAND_2GHZ: return ctx.getString(R.string.band_2g);
+-            case SoftApConfiguration.BAND_5GHZ: return ctx.getString(R.string.band_5g);
+-            case SoftApConfiguration.BAND_6GHZ: return ctx.getString(R.string.band_6g);
+-            default: return "";
+-        }
+-    }
+-
+-    private void refreshChannel(SoftApConfiguration cfg) {
+-        SparseIntArray chans = cfg.getChannels();
+-        if (chans.size() > 1) {
+-            // Bridged (two simultaneous bands): per-band channels are not offered here.
+-            mChannel.setEnabled(false);
+-            mChannel.setSummary(R.string.channel_dual_band);
+-            return;
+-        }
+-        int bandMask = chans.size() == 1 ? chans.keyAt(0) : cfg.getBand();
+-        int curChannel = chans.size() == 1 ? chans.valueAt(0) : 0;
+-
+-        List<CharSequence> entries = new ArrayList<>();
+-        List<CharSequence> values = new ArrayList<>();
+-        entries.add(getString(R.string.channel_auto));
+-        values.add(bandMask + ":0");
+-        int[] bands = {SoftApConfiguration.BAND_2GHZ, SoftApConfiguration.BAND_5GHZ,
+-                SoftApConfiguration.BAND_6GHZ};
+-        boolean multi = Integer.bitCount(bandMask) > 1;
+-        for (int band : bands) {
+-            if ((bandMask & band) == 0) continue;
+-            for (int ch : mHc.getSupportedChannels(band)) {
+-                entries.add(multi ? getString(R.string.channel_band_entry, bandName(getContext(), band), ch)
+-                        : getString(R.string.channel_entry, ch));
+-                values.add(band + ":" + ch);
+-            }
+-        }
+-        mChannel.setEnabled(entries.size() > 1);
+-        mChannel.setEntries(entries.toArray(new CharSequence[0]));
+-        mChannel.setEntryValues(values.toArray(new CharSequence[0]));
+-        String curValue = bandMask + ":" + curChannel;
+-        mChannel.setValue(curValue);
+-        if (curChannel == 0) {
+-            mChannel.setSummary(entries.size() > 1 ? getString(R.string.channel_auto)
+-                    : getString(R.string.channel_unavailable));
+-        } else {
+-            mChannel.setSummary(getString(R.string.channel_band_entry,
+-                    bandName(getContext(), bandMask), curChannel));
+-        }
+-    }
+-
+-    private void refreshAutoOff(SoftApConfiguration cfg) {
+-        CharSequence[] entries = new CharSequence[AUTO_OFF_MS.length];
+-        CharSequence[] values = new CharSequence[AUTO_OFF_MS.length];
+-        for (int i = 0; i < AUTO_OFF_MS.length; i++) {
+-            long ms = AUTO_OFF_MS[i];
+-            entries[i] = ms == 0 ? getString(R.string.auto_off_never)
+-                    : getString(R.string.auto_off_after, formatMinutes(ms));
+-            values[i] = String.valueOf(ms);
+-        }
+-        mAutoOff.setEntries(entries);
+-        mAutoOff.setEntryValues(values);
+-
+-        long cur;
+-        if (!cfg.isAutoShutdownEnabled()) {
+-            cur = 0;
+-        } else {
+-            cur = cfg.getShutdownTimeoutMillis();
+-            if (cur <= 0) cur = 10 * 60_000L; // framework default
+-        }
+-        String curValue = String.valueOf(cur);
+-        boolean known = false;
+-        for (CharSequence v : values) known |= v.toString().equals(curValue);
+-        if (known) mAutoOff.setValue(curValue);
+-        mAutoOff.setSummary(cur == 0 ? getString(R.string.auto_off_never)
+-                : getString(R.string.auto_off_after, formatMinutes(cur)));
+-    }
+-
+-    private String formatMinutes(long ms) {
+-        long min = ms / 60_000L;
+-        if (min % 60 == 0) {
+-            int h = (int) (min / 60);
+-            return getResources().getQuantityString(R.plurals.hours, h, h);
+-        }
+-        return getResources().getQuantityString(R.plurals.minutes, (int) min, (int) min);
+-    }
+ }

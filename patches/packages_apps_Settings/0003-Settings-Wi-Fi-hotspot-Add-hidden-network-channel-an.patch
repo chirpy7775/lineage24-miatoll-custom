@@ -1,0 +1,584 @@
+From 91ea6406ff47a0a9b94737db33e9e6797f3eacae Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 12:38:14 +0300
+Subject: [PATCH 3/7] Settings: Wi-Fi hotspot: Add hidden network, channel and
+ auto-off timer
+
+On the Wi-Fi hotspot page:
+- "Connected devices (N)" on top, opening the hotspot client manager
+  (org.lineageos.hotspot) when it is installed
+- "Turn off hotspot automatically" becomes a timeout list
+  (never, 5/10/30 min, 1/2 h) instead of an on/off switch
+- "Hidden network" switch
+- "Channel" within the band selected by hotspot speed / compatibility
+
+Hidden network and channel go through buildNewConfig(), so the
+hotspot is restarted by WifiHotspotRepository like for other changes.
+
+Change-Id: I8659f9f9f36bc3ae019aece23f64e93d82bf765d
+---
+ res/values-ru/strings_hotspot_ext.xml         |  26 ++++
+ res/values/strings_hotspot_ext.xml            |  24 +++
+ res/xml/wifi_tether_settings.xml              |  22 ++-
+ ...WifiTetherAutoOffPreferenceController.java |  51 ++++++-
+ ...WifiTetherChannelPreferenceController.java | 143 ++++++++++++++++++
+ ...rConnectedDevicesPreferenceController.java | 106 +++++++++++++
+ ...iTetherHiddenSsidPreferenceController.java |  50 ++++++
+ .../wifi/tether/WifiTetherSettings.java       |  12 ++
+ 8 files changed, 431 insertions(+), 3 deletions(-)
+ create mode 100755 res/values-ru/strings_hotspot_ext.xml
+ create mode 100755 res/values/strings_hotspot_ext.xml
+ create mode 100755 src/com/android/settings/wifi/tether/WifiTetherChannelPreferenceController.java
+ create mode 100755 src/com/android/settings/wifi/tether/WifiTetherConnectedDevicesPreferenceController.java
+ create mode 100755 src/com/android/settings/wifi/tether/WifiTetherHiddenSsidPreferenceController.java
+
+diff --git a/res/values-ru/strings_hotspot_ext.xml b/res/values-ru/strings_hotspot_ext.xml
+new file mode 100755
+index 00000000000..c1d7d66af79
+--- /dev/null
++++ b/res/values-ru/strings_hotspot_ext.xml
+@@ -0,0 +1,26 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="wifi_hotspot_connected_devices_title">Подключённые устройства</string>
++    <string name="wifi_hotspot_connected_devices_off">Точка доступа выключена</string>
++    <string name="wifi_hotspot_connected_devices_none">Нет подключённых устройств</string>
++    <plurals name="wifi_hotspot_connected_devices_count">
++        <item quantity="one">Подключено <xliff:g id="n">%d</xliff:g> устройство</item>
++        <item quantity="few">Подключено <xliff:g id="n">%d</xliff:g> устройства</item>
++        <item quantity="many">Подключено <xliff:g id="n">%d</xliff:g> устройств</item>
++        <item quantity="other">Подключено <xliff:g id="n">%d</xliff:g> устройства</item>
++    </plurals>
++    <string name="wifi_hotspot_auto_off_never">Никогда</string>
++    <string name="wifi_hotspot_auto_off_after">Через <xliff:g id="time">%1$s</xliff:g> без подключённых устройств</string>
++    <string name="wifi_hotspot_hidden_title">Скрытая сеть</string>
++    <string name="wifi_hotspot_hidden_summary">Не транслировать имя сети. Для подключения его нужно ввести вручную</string>
++    <string name="wifi_hotspot_channel_title">Канал</string>
++    <string name="wifi_hotspot_channel_auto">Автоматически</string>
++    <string name="wifi_hotspot_channel_entry">Канал <xliff:g id="ch">%1$d</xliff:g></string>
++    <string name="wifi_hotspot_channel_band_entry"><xliff:g id="band">%1$s</xliff:g> · канал <xliff:g id="ch">%2$d</xliff:g></string>
++    <string name="wifi_hotspot_channel_dual_band">Недоступно, когда точка доступа работает в двух диапазонах сразу</string>
++    <string name="wifi_hotspot_channel_unavailable">Включите точку доступа хотя бы раз, чтобы загрузить список каналов</string>
++    <string name="wifi_hotspot_band_2g">2,4 ГГц</string>
++    <string name="wifi_hotspot_band_5g">5 ГГц</string>
++    <string name="wifi_hotspot_band_6g">6 ГГц</string>
++</resources>
+diff --git a/res/values/strings_hotspot_ext.xml b/res/values/strings_hotspot_ext.xml
+new file mode 100755
+index 00000000000..6cdb5d27ef0
+--- /dev/null
++++ b/res/values/strings_hotspot_ext.xml
+@@ -0,0 +1,24 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="wifi_hotspot_connected_devices_title">Connected devices</string>
++    <string name="wifi_hotspot_connected_devices_off">Hotspot is off</string>
++    <string name="wifi_hotspot_connected_devices_none">No devices connected</string>
++    <plurals name="wifi_hotspot_connected_devices_count">
++        <item quantity="one"><xliff:g id="n">%d</xliff:g> device connected</item>
++        <item quantity="other"><xliff:g id="n">%d</xliff:g> devices connected</item>
++    </plurals>
++    <string name="wifi_hotspot_auto_off_never">Never</string>
++    <string name="wifi_hotspot_auto_off_after">After <xliff:g id="time">%1$s</xliff:g> without connected devices</string>
++    <string name="wifi_hotspot_hidden_title">Hidden network</string>
++    <string name="wifi_hotspot_hidden_summary">Don’t broadcast the network name. To connect, enter it manually</string>
++    <string name="wifi_hotspot_channel_title">Channel</string>
++    <string name="wifi_hotspot_channel_auto">Automatic</string>
++    <string name="wifi_hotspot_channel_entry">Channel <xliff:g id="ch">%1$d</xliff:g></string>
++    <string name="wifi_hotspot_channel_band_entry"><xliff:g id="band">%1$s</xliff:g> · channel <xliff:g id="ch">%2$d</xliff:g></string>
++    <string name="wifi_hotspot_channel_dual_band">Not available while the hotspot uses two bands at once</string>
++    <string name="wifi_hotspot_channel_unavailable">Turn on the hotspot once to load available channels</string>
++    <string name="wifi_hotspot_band_2g">2.4 GHz</string>
++    <string name="wifi_hotspot_band_5g">5 GHz</string>
++    <string name="wifi_hotspot_band_6g">6 GHz</string>
++</resources>
+diff --git a/res/xml/wifi_tether_settings.xml b/res/xml/wifi_tether_settings.xml
+index 4924bf90820..46181874259 100644
+--- a/res/xml/wifi_tether_settings.xml
++++ b/res/xml/wifi_tether_settings.xml
+@@ -20,6 +20,12 @@
+     xmlns:settings="http://schemas.android.com/apk/res-auto"
+     android:title="@string/wifi_hotspot_checkbox_text">
+ 
++    <Preference
++        android:key="wifi_tether_connected_devices"
++        android:title="@string/wifi_hotspot_connected_devices_title"
++        android:summary="@string/summary_placeholder"
++        settings:controller="com.android.settings.wifi.tether.WifiTetherConnectedDevicesPreferenceController"/>
++
+     <com.android.settings.wifi.tether.WifiTetherSsidPreference
+         android:key="wifi_tether_network_name"
+         android:title="@string/wifi_hotspot_name_title"
+@@ -44,10 +50,16 @@
+         android:persistent="false"
+         android:title="@string/wifi_hotspot_password_title"/>
+ 
+-    <SwitchPreferenceCompat
++    <ListPreference
+         android:key="wifi_tether_auto_turn_off"
+         android:title="@string/wifi_hotspot_auto_off_title"
+-        android:summary="@string/wifi_hotspot_auto_off_summary"/>
++        android:dialogTitle="@string/wifi_hotspot_auto_off_title"
++        android:summary="@string/summary_placeholder"/>
++
++    <SwitchPreferenceCompat
++        android:key="wifi_tether_hidden_ssid"
++        android:title="@string/wifi_hotspot_hidden_title"
++        android:summary="@string/wifi_hotspot_hidden_summary"/>
+ 
+     <SwitchPreferenceCompat
+         android:key="wifi_tether_maximize_compatibility"
+@@ -60,6 +72,12 @@
+         android:fragment="com.android.settings.wifi.tether.WifiHotspotSpeedSettings"
+         settings:isPreferenceVisible="@bool/config_show_wifi_hotspot_speed"/>
+ 
++    <ListPreference
++        android:key="wifi_tether_channel"
++        android:title="@string/wifi_hotspot_channel_title"
++        android:dialogTitle="@string/wifi_hotspot_channel_title"
++        android:summary="@string/summary_placeholder"/>
++
+     <Preference
+         android:key="wifi_hotspot_instant"
+         android:title="@string/wifi_hotspot_instant_title"
+diff --git a/src/com/android/settings/wifi/tether/WifiTetherAutoOffPreferenceController.java b/src/com/android/settings/wifi/tether/WifiTetherAutoOffPreferenceController.java
+index 58ad37bddcb..3b92e0f0281 100644
+--- a/src/com/android/settings/wifi/tether/WifiTetherAutoOffPreferenceController.java
++++ b/src/com/android/settings/wifi/tether/WifiTetherAutoOffPreferenceController.java
+@@ -55,16 +55,38 @@ public class WifiTetherAutoOffPreferenceController extends BasePreferenceControl
+     public void updateState(Preference preference) {
+         SoftApConfiguration softApConfiguration = mWifiManager.getSoftApConfiguration();
+         mSettingsOn = softApConfiguration.isAutoShutdownEnabled();
++        if (preference instanceof androidx.preference.ListPreference) {
++            androidx.preference.ListPreference lp = (androidx.preference.ListPreference) preference;
++            CharSequence[] entries = new CharSequence[AUTO_OFF_TIMEOUTS_MS.length];
++            CharSequence[] values = new CharSequence[AUTO_OFF_TIMEOUTS_MS.length];
++            for (int i = 0; i < AUTO_OFF_TIMEOUTS_MS.length; i++) {
++                entries[i] = timeoutLabel(AUTO_OFF_TIMEOUTS_MS[i]);
++                values[i] = String.valueOf(AUTO_OFF_TIMEOUTS_MS[i]);
++            }
++            lp.setEntries(entries);
++            lp.setEntryValues(values);
++            long current = currentTimeoutMs(softApConfiguration);
++            lp.setValue(String.valueOf(current));
++            lp.setSummary(timeoutLabel(current));
++            return;
++        }
+ 
+         ((TwoStatePreference) preference).setChecked(mSettingsOn);
+     }
+ 
+     @Override
+     public boolean onPreferenceChange(Preference preference, Object newValue) {
+-        boolean settingsOn = (Boolean) newValue;
++        long timeoutMs = newValue instanceof String ? Long.parseLong((String) newValue) : -1;
++        boolean settingsOn = newValue instanceof String ? timeoutMs > 0 : (Boolean) newValue;
+         SoftApConfiguration.Builder configBuilder =
+                 new SoftApConfiguration.Builder(mWifiManager.getSoftApConfiguration());
+         configBuilder.setAutoShutdownEnabled(settingsOn);
++        if (timeoutMs > 0) {
++            configBuilder.setShutdownTimeoutMillis(timeoutMs);
++            preference.setSummary(timeoutLabel(timeoutMs));
++        } else if (newValue instanceof String) {
++            preference.setSummary(timeoutLabel(0));
++        }
+         if (mNeedShutdownSecondarySap) {
+             configBuilder.setBridgedModeOpportunisticShutdownEnabled(settingsOn);
+         }
+@@ -72,6 +94,33 @@ public class WifiTetherAutoOffPreferenceController extends BasePreferenceControl
+         return mWifiManager.setSoftApConfiguration(configBuilder.build());
+     }
+ 
++    /** 0 = never. */
++    private static final long[] AUTO_OFF_TIMEOUTS_MS = {
++            0, 5 * 60_000L, 10 * 60_000L, 30 * 60_000L, 60 * 60_000L, 120 * 60_000L};
++    /** Framework default (config_wifiFrameworkSoftApShutDownTimeoutMilliseconds). */
++    private static final long DEFAULT_TIMEOUT_MS = 10 * 60_000L;
++
++    private static long currentTimeoutMs(SoftApConfiguration config) {
++        if (!config.isAutoShutdownEnabled()) return 0;
++        long t = config.getShutdownTimeoutMillis();
++        return t > 0 ? t : DEFAULT_TIMEOUT_MS;
++    }
++
++    private String timeoutLabel(long ms) {
++        if (ms <= 0) {
++            return mContext.getString(com.android.settings.R.string.wifi_hotspot_auto_off_never);
++        }
++        long min = ms / 60_000L;
++        android.icu.util.Measure m = min % 60 == 0
++                ? new android.icu.util.Measure(min / 60, android.icu.util.MeasureUnit.HOUR)
++                : new android.icu.util.Measure(min, android.icu.util.MeasureUnit.MINUTE);
++        String amount = android.icu.text.MeasureFormat.getInstance(
++                java.util.Locale.getDefault(), android.icu.text.MeasureFormat.FormatWidth.WIDE)
++                .format(m);
++        return mContext.getString(com.android.settings.R.string.wifi_hotspot_auto_off_after,
++                amount);
++    }
++
+     public boolean isEnabled() {
+         return mSettingsOn;
+     }
+diff --git a/src/com/android/settings/wifi/tether/WifiTetherChannelPreferenceController.java b/src/com/android/settings/wifi/tether/WifiTetherChannelPreferenceController.java
+new file mode 100755
+index 00000000000..9cdffa49164
+--- /dev/null
++++ b/src/com/android/settings/wifi/tether/WifiTetherChannelPreferenceController.java
+@@ -0,0 +1,143 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.settings.wifi.tether;
++
++import android.content.Context;
++import android.net.wifi.SoftApCapability;
++import android.net.wifi.SoftApConfiguration;
++import android.net.wifi.WifiManager;
++import android.util.SparseIntArray;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++
++import com.android.settings.R;
++import com.android.settingslib.core.lifecycle.LifecycleObserver;
++import com.android.settingslib.core.lifecycle.events.OnStart;
++import com.android.settingslib.core.lifecycle.events.OnStop;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * Hotspot channel within the band chosen by "Hotspot speed" (or maximize compatibility).
++ * The selection is applied by WifiTetherSettings#buildNewConfig().
++ */
++public class WifiTetherChannelPreferenceController extends WifiTetherBasePreferenceController
++        implements LifecycleObserver, OnStart, OnStop {
++    public static final String PREF_KEY = "wifi_tether_channel";
++
++    private static final int[] BANDS = {SoftApConfiguration.BAND_2GHZ,
++            SoftApConfiguration.BAND_5GHZ, SoftApConfiguration.BAND_6GHZ};
++
++    private SoftApCapability mCapability;
++    /** Selection waiting to be applied; null when the user didn't change it. */
++    private SparseIntArray mPending;
++
++    private final WifiManager.SoftApCallback mCallback = new WifiManager.SoftApCallback() {
++        @Override
++        public void onCapabilityChanged(SoftApCapability capability) {
++            mCapability = capability;
++            updateDisplay();
++        }
++    };
++
++    public WifiTetherChannelPreferenceController(Context context,
++            OnTetherConfigUpdateListener listener) {
++        super(context, listener);
++    }
++
++    @Override
++    public String getPreferenceKey() {
++        return PREF_KEY;
++    }
++
++    @Override
++    public void onStart() {
++        mWifiManager.registerSoftApCallback(mContext.getMainExecutor(), mCallback);
++    }
++
++    @Override
++    public void onStop() {
++        mWifiManager.unregisterSoftApCallback(mCallback);
++    }
++
++    private String bandName(int band) {
++        switch (band) {
++            case SoftApConfiguration.BAND_2GHZ: return mContext.getString(R.string.wifi_hotspot_band_2g);
++            case SoftApConfiguration.BAND_5GHZ: return mContext.getString(R.string.wifi_hotspot_band_5g);
++            case SoftApConfiguration.BAND_6GHZ: return mContext.getString(R.string.wifi_hotspot_band_6g);
++            default: return "";
++        }
++    }
++
++    @Override
++    public void updateDisplay() {
++        if (!(mPreference instanceof ListPreference)) {
++            return;
++        }
++        ListPreference lp = (ListPreference) mPreference;
++        SoftApConfiguration cfg = mWifiManager.getSoftApConfiguration();
++        SparseIntArray chans = cfg.getChannels();
++        if (chans.size() > 1) {
++            // Bridged AP (two bands at once): per-band channel selection isn't offered.
++            lp.setEnabled(false);
++            lp.setSummary(R.string.wifi_hotspot_channel_dual_band);
++            return;
++        }
++        int bandMask = chans.size() == 1 ? chans.keyAt(0) : cfg.getBand();
++        int current = chans.size() == 1 ? chans.valueAt(0) : 0;
++        boolean multi = Integer.bitCount(bandMask) > 1;
++
++        List<CharSequence> entries = new ArrayList<>();
++        List<CharSequence> values = new ArrayList<>();
++        entries.add(mContext.getString(R.string.wifi_hotspot_channel_auto));
++        values.add(bandMask + ":0");
++        if (mCapability != null) {
++            for (int band : BANDS) {
++                if ((bandMask & band) == 0) continue;
++                for (int ch : mCapability.getSupportedChannelList(band)) {
++                    entries.add(multi
++                            ? mContext.getString(R.string.wifi_hotspot_channel_band_entry,
++                                    bandName(band), ch)
++                            : mContext.getString(R.string.wifi_hotspot_channel_entry, ch));
++                    values.add(band + ":" + ch);
++                }
++            }
++        }
++        lp.setEntries(entries.toArray(new CharSequence[0]));
++        lp.setEntryValues(values.toArray(new CharSequence[0]));
++        lp.setEnabled(entries.size() > 1);
++        lp.setValue(bandMask + ":" + current);
++        if (current != 0) {
++            lp.setSummary(mContext.getString(R.string.wifi_hotspot_channel_band_entry,
++                    bandName(bandMask), current));
++        } else {
++            lp.setSummary(entries.size() > 1 ? R.string.wifi_hotspot_channel_auto
++                    : R.string.wifi_hotspot_channel_unavailable);
++        }
++    }
++
++    @Override
++    public boolean onPreferenceChange(Preference preference, Object newValue) {
++        String[] bc = ((String) newValue).split(":");
++        SparseIntArray sel = new SparseIntArray();
++        sel.put(Integer.parseInt(bc[0]), Integer.parseInt(bc[1]));
++        mPending = sel;
++        if (mListener != null) {
++            mListener.onTetherConfigUpdated(this);
++        }
++        updateDisplay();
++        return false; // value/summary come from the applied configuration
++    }
++
++    /** Called from WifiTetherSettings#buildNewConfig(). */
++    public void applyTo(SoftApConfiguration.Builder builder) {
++        if (mPending != null) {
++            builder.setChannels(mPending);
++            mPending = null;
++        }
++    }
++}
+diff --git a/src/com/android/settings/wifi/tether/WifiTetherConnectedDevicesPreferenceController.java b/src/com/android/settings/wifi/tether/WifiTetherConnectedDevicesPreferenceController.java
+new file mode 100755
+index 00000000000..d576a0c47b9
+--- /dev/null
++++ b/src/com/android/settings/wifi/tether/WifiTetherConnectedDevicesPreferenceController.java
+@@ -0,0 +1,106 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.settings.wifi.tether;
++
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.net.wifi.SoftApInfo;
++import android.net.wifi.SoftApState;
++import android.net.wifi.WifiClient;
++import android.net.wifi.WifiManager;
++
++import androidx.preference.Preference;
++import androidx.preference.PreferenceScreen;
++
++import com.android.settings.R;
++import com.android.settings.core.BasePreferenceController;
++import com.android.settingslib.core.lifecycle.LifecycleObserver;
++import com.android.settingslib.core.lifecycle.events.OnStart;
++import com.android.settingslib.core.lifecycle.events.OnStop;
++
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++
++/** "Connected devices (N)": opens the hotspot client manager (device list and access control). */
++public class WifiTetherConnectedDevicesPreferenceController extends BasePreferenceController
++        implements LifecycleObserver, OnStart, OnStop {
++    private static final ComponentName MANAGER = new ComponentName(
++            "org.lineageos.hotspot", "org.lineageos.hotspot.HotspotActivity");
++
++    private final WifiManager mWifiManager;
++    private final Map<String, Integer> mCounts = new HashMap<>();
++    private int mApState = WifiManager.WIFI_AP_STATE_DISABLED;
++    private Preference mPreference;
++
++    private final WifiManager.SoftApCallback mCallback = new WifiManager.SoftApCallback() {
++        @Override
++        public void onStateChanged(SoftApState state) {
++            mApState = state.getState();
++            if (mApState != WifiManager.WIFI_AP_STATE_ENABLED) {
++                mCounts.clear();
++            }
++            refresh();
++        }
++
++        @Override
++        public void onConnectedClientsChanged(SoftApInfo info, List<WifiClient> clients) {
++            mCounts.put(info.getBssid() + "@" + info.getFrequency(), clients.size());
++            refresh();
++        }
++    };
++
++    public WifiTetherConnectedDevicesPreferenceController(Context context, String key) {
++        super(context, key);
++        mWifiManager = context.getSystemService(WifiManager.class);
++    }
++
++    private Intent managerIntent() {
++        return new Intent().setComponent(MANAGER);
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        return mContext.getPackageManager().resolveActivity(managerIntent(), 0) != null
++                ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++
++    @Override
++    public void displayPreference(PreferenceScreen screen) {
++        super.displayPreference(screen);
++        mPreference = screen.findPreference(getPreferenceKey());
++        if (mPreference != null) {
++            mPreference.setIntent(managerIntent());
++        }
++        refresh();
++    }
++
++    @Override
++    public void onStart() {
++        mWifiManager.registerSoftApCallback(mContext.getMainExecutor(), mCallback);
++    }
++
++    @Override
++    public void onStop() {
++        mWifiManager.unregisterSoftApCallback(mCallback);
++    }
++
++    private void refresh() {
++        if (mPreference == null) {
++            return;
++        }
++        if (mApState != WifiManager.WIFI_AP_STATE_ENABLED) {
++            mPreference.setSummary(R.string.wifi_hotspot_connected_devices_off);
++            return;
++        }
++        int n = 0;
++        for (int c : mCounts.values()) n += c;
++        mPreference.setSummary(n == 0
++                ? mContext.getString(R.string.wifi_hotspot_connected_devices_none)
++                : mContext.getResources().getQuantityString(
++                        R.plurals.wifi_hotspot_connected_devices_count, n, n));
++    }
++}
+diff --git a/src/com/android/settings/wifi/tether/WifiTetherHiddenSsidPreferenceController.java b/src/com/android/settings/wifi/tether/WifiTetherHiddenSsidPreferenceController.java
+new file mode 100755
+index 00000000000..028fd9aa697
+--- /dev/null
++++ b/src/com/android/settings/wifi/tether/WifiTetherHiddenSsidPreferenceController.java
+@@ -0,0 +1,50 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.settings.wifi.tether;
++
++import android.content.Context;
++
++import androidx.preference.Preference;
++import androidx.preference.TwoStatePreference;
++
++/** Hide the hotspot network name (SSID) from scans. Applied through WifiTetherSettings. */
++public class WifiTetherHiddenSsidPreferenceController extends WifiTetherBasePreferenceController {
++    public static final String PREF_KEY = "wifi_tether_hidden_ssid";
++
++    private boolean mHidden;
++
++    public WifiTetherHiddenSsidPreferenceController(Context context,
++            OnTetherConfigUpdateListener listener) {
++        super(context, listener);
++        mHidden = mWifiManager.getSoftApConfiguration().isHiddenSsid();
++    }
++
++    @Override
++    public String getPreferenceKey() {
++        return PREF_KEY;
++    }
++
++    @Override
++    public void updateDisplay() {
++        if (mPreference == null) {
++            return;
++        }
++        mHidden = mWifiManager.getSoftApConfiguration().isHiddenSsid();
++        ((TwoStatePreference) mPreference).setChecked(mHidden);
++    }
++
++    @Override
++    public boolean onPreferenceChange(Preference preference, Object newValue) {
++        mHidden = (Boolean) newValue;
++        if (mListener != null) {
++            mListener.onTetherConfigUpdated(this);
++        }
++        return true;
++    }
++
++    public boolean isHidden() {
++        return mHidden;
++    }
++}
+diff --git a/src/com/android/settings/wifi/tether/WifiTetherSettings.java b/src/com/android/settings/wifi/tether/WifiTetherSettings.java
+index 1c5a9083392..7c98f04a870 100644
+--- a/src/com/android/settings/wifi/tether/WifiTetherSettings.java
++++ b/src/com/android/settings/wifi/tether/WifiTetherSettings.java
+@@ -87,6 +87,8 @@ public class WifiTetherSettings extends RestrictedDashboardFragment
+     WifiTetherSSIDPreferenceController mSSIDPreferenceController;
+     @VisibleForTesting
+     WifiTetherPasswordPreferenceController mPasswordPreferenceController;
++    WifiTetherHiddenSsidPreferenceController mHiddenSsidPreferenceController;
++    WifiTetherChannelPreferenceController mChannelPreferenceController;
+     @VisibleForTesting
+     WifiTetherSecurityPreferenceController mSecurityPreferenceController;
+     @VisibleForTesting
+@@ -203,6 +205,8 @@ public class WifiTetherSettings extends RestrictedDashboardFragment
+                     use(WifiTetherAutoOffPreferenceController.class);
+         }
+         mSecurityPreferenceController = use(WifiTetherSecurityPreferenceController.class);
++        mHiddenSsidPreferenceController = use(WifiTetherHiddenSsidPreferenceController.class);
++        mChannelPreferenceController = use(WifiTetherChannelPreferenceController.class);
+         mPasswordPreferenceController = use(WifiTetherPasswordPreferenceController.class);
+         mMaxCompatibilityPrefController =
+                 use(WifiTetherMaximizeCompatibilityPreferenceController.class);
+@@ -293,6 +297,8 @@ public class WifiTetherSettings extends RestrictedDashboardFragment
+         controllers.add(
+                 new WifiTetherAutoOffPreferenceController(context, KEY_WIFI_TETHER_AUTO_OFF));
+         controllers.add(new WifiTetherMaximizeCompatibilityPreferenceController(context, listener));
++        controllers.add(new WifiTetherHiddenSsidPreferenceController(context, listener));
++        controllers.add(new WifiTetherChannelPreferenceController(context, listener));
+         return controllers;
+     }
+ 
+@@ -343,6 +349,12 @@ public class WifiTetherSettings extends RestrictedDashboardFragment
+         if (!mWifiTetherViewModel.isSpeedFeatureAvailable()) {
+             mMaxCompatibilityPrefController.setupMaximizeCompatibility(configBuilder);
+         }
++        if (mHiddenSsidPreferenceController != null) {
++            configBuilder.setHiddenSsid(mHiddenSsidPreferenceController.isHidden());
++        }
++        if (mChannelPreferenceController != null) {
++            mChannelPreferenceController.applyTo(configBuilder);
++        }
+         return configBuilder.build();
+     }
+ 

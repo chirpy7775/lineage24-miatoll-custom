@@ -1,0 +1,142 @@
+From 9fe9b9de57001cf2f19bccd02e651ba663ccd8e6 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 14:34:25 +0300
+Subject: [PATCH 5/7] Settings: Wi-Fi hotspot: Fix and explain the channel
+ preference
+
+- Register the channel controller with the lifecycle: DashboardFragment
+  only wires XML-declared controllers, so it never got SoftApCapability
+  and stayed disabled.
+- Show the channel the hotspot actually runs on, and note when it is
+  shared with the Wi-Fi connection (single radio: the AP follows the
+  station channel, e.g. 2.4 GHz even with 5 GHz selected).
+
+Change-Id: I567366e4d949b31646815124e8a62e04a9cda944
+---
+ res/values-ru/strings_hotspot_ext.xml         |  2 +
+ res/values/strings_hotspot_ext.xml            |  2 +
+ ...WifiTetherChannelPreferenceController.java | 47 +++++++++++++++++--
+ .../wifi/tether/WifiTetherSettings.java       |  4 ++
+ 4 files changed, 52 insertions(+), 3 deletions(-)
+
+diff --git a/res/values-ru/strings_hotspot_ext.xml b/res/values-ru/strings_hotspot_ext.xml
+index c1d7d66af79..cefb31c6bd4 100755
+--- a/res/values-ru/strings_hotspot_ext.xml
++++ b/res/values-ru/strings_hotspot_ext.xml
+@@ -23,4 +23,6 @@
+     <string name="wifi_hotspot_band_2g">2,4 ГГц</string>
+     <string name="wifi_hotspot_band_5g">5 ГГц</string>
+     <string name="wifi_hotspot_band_6g">6 ГГц</string>
++    <string name="wifi_hotspot_channel_now">Сейчас: <xliff:g id="channel">%1$s</xliff:g></string>
++    <string name="wifi_hotspot_channel_shared"><xliff:g id="channel">%1$s</xliff:g> (канал подключённой сети Wi\u2011Fi)</string>
+ </resources>
+diff --git a/res/values/strings_hotspot_ext.xml b/res/values/strings_hotspot_ext.xml
+index 6cdb5d27ef0..bc970676f1c 100755
+--- a/res/values/strings_hotspot_ext.xml
++++ b/res/values/strings_hotspot_ext.xml
+@@ -21,4 +21,6 @@
+     <string name="wifi_hotspot_band_2g">2.4 GHz</string>
+     <string name="wifi_hotspot_band_5g">5 GHz</string>
+     <string name="wifi_hotspot_band_6g">6 GHz</string>
++    <string name="wifi_hotspot_channel_now">Now: <xliff:g id="channel">%1$s</xliff:g></string>
++    <string name="wifi_hotspot_channel_shared"><xliff:g id="channel">%1$s</xliff:g> (same channel as the connected Wi\u2011Fi network)</string>
+ </resources>
+diff --git a/src/com/android/settings/wifi/tether/WifiTetherChannelPreferenceController.java b/src/com/android/settings/wifi/tether/WifiTetherChannelPreferenceController.java
+index 9cdffa49164..f689ed828e2 100755
+--- a/src/com/android/settings/wifi/tether/WifiTetherChannelPreferenceController.java
++++ b/src/com/android/settings/wifi/tether/WifiTetherChannelPreferenceController.java
+@@ -6,7 +6,11 @@ package com.android.settings.wifi.tether;
+ 
+ import android.content.Context;
+ import android.net.wifi.SoftApCapability;
++import android.net.wifi.ScanResult;
+ import android.net.wifi.SoftApConfiguration;
++import android.net.wifi.SoftApInfo;
++import android.net.wifi.SoftApState;
++import android.net.wifi.WifiInfo;
+ import android.net.wifi.WifiManager;
+ import android.util.SparseIntArray;
+ 
+@@ -35,6 +39,8 @@ public class WifiTetherChannelPreferenceController extends WifiTetherBasePrefere
+     private SoftApCapability mCapability;
+     /** Selection waiting to be applied; null when the user didn't change it. */
+     private SparseIntArray mPending;
++    /** Frequency the hotspot actually runs on (MHz), 0 when off. */
++    private int mRunningFreq;
+ 
+     private final WifiManager.SoftApCallback mCallback = new WifiManager.SoftApCallback() {
+         @Override
+@@ -42,6 +48,20 @@ public class WifiTetherChannelPreferenceController extends WifiTetherBasePrefere
+             mCapability = capability;
+             updateDisplay();
+         }
++
++        @Override
++        public void onStateChanged(SoftApState state) {
++            if (state.getState() != WifiManager.WIFI_AP_STATE_ENABLED) {
++                mRunningFreq = 0;
++                updateDisplay();
++            }
++        }
++
++        @Override
++        public void onInfoChanged(List<SoftApInfo> infoList) {
++            mRunningFreq = infoList.isEmpty() ? 0 : infoList.get(0).getFrequency();
++            updateDisplay();
++        }
+     };
+ 
+     public WifiTetherChannelPreferenceController(Context context,
+@@ -111,13 +131,34 @@ public class WifiTetherChannelPreferenceController extends WifiTetherBasePrefere
+         lp.setEntryValues(values.toArray(new CharSequence[0]));
+         lp.setEnabled(entries.size() > 1);
+         lp.setValue(bandMask + ":" + current);
++        CharSequence summary;
+         if (current != 0) {
+-            lp.setSummary(mContext.getString(R.string.wifi_hotspot_channel_band_entry,
+-                    bandName(bandMask), current));
++            summary = mContext.getString(R.string.wifi_hotspot_channel_band_entry,
++                    bandName(bandMask), current);
+         } else {
+-            lp.setSummary(entries.size() > 1 ? R.string.wifi_hotspot_channel_auto
++            summary = mContext.getString(entries.size() > 1 ? R.string.wifi_hotspot_channel_auto
+                     : R.string.wifi_hotspot_channel_unavailable);
+         }
++        CharSequence running = runningChannel();
++        lp.setSummary(running == null ? summary : summary + "\n" + running);
++    }
++
++    /** "Now: 2.4 GHz · channel 11", explaining a channel shared with the Wi-Fi connection. */
++    private CharSequence runningChannel() {
++        if (mRunningFreq <= 0) {
++            return null;
++        }
++        int band = mRunningFreq < 3000 ? SoftApConfiguration.BAND_2GHZ
++                : mRunningFreq < 5925 ? SoftApConfiguration.BAND_5GHZ
++                : SoftApConfiguration.BAND_6GHZ;
++        int ch = ScanResult.convertFrequencyMhzToChannelIfSupported(mRunningFreq);
++        String now = mContext.getString(R.string.wifi_hotspot_channel_band_entry,
++                bandName(band), ch);
++        WifiInfo sta = mWifiManager.getConnectionInfo();
++        if (sta != null && sta.getFrequency() == mRunningFreq) {
++            now = mContext.getString(R.string.wifi_hotspot_channel_shared, now);
++        }
++        return mContext.getString(R.string.wifi_hotspot_channel_now, now);
+     }
+ 
+     @Override
+diff --git a/src/com/android/settings/wifi/tether/WifiTetherSettings.java b/src/com/android/settings/wifi/tether/WifiTetherSettings.java
+index 5b3de0f9d49..e4ba4f10707 100644
+--- a/src/com/android/settings/wifi/tether/WifiTetherSettings.java
++++ b/src/com/android/settings/wifi/tether/WifiTetherSettings.java
+@@ -207,6 +207,10 @@ public class WifiTetherSettings extends RestrictedDashboardFragment
+         mSecurityPreferenceController = use(WifiTetherSecurityPreferenceController.class);
+         mHiddenSsidPreferenceController = use(WifiTetherHiddenSsidPreferenceController.class);
+         mChannelPreferenceController = use(WifiTetherChannelPreferenceController.class);
++        // Controllers created in code are not wired to the lifecycle by DashboardFragment.
++        if (mChannelPreferenceController != null) {
++            getSettingsLifecycle().addObserver(mChannelPreferenceController);
++        }
+         mPasswordPreferenceController = use(WifiTetherPasswordPreferenceController.class);
+         mMaxCompatibilityPrefController =
+                 use(WifiTetherMaximizeCompatibilityPreferenceController.class);

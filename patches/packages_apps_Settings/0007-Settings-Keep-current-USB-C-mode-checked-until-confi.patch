@@ -1,0 +1,26 @@
+From ee5233003891c099a41578ebe6cb4327f845ac35 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 18:36:19 +0300
+Subject: [PATCH 7/7] Settings: Keep current USB-C mode checked until confirmed
+
+The tapped radio button checked itself while the credential prompt was
+shown; keep the current mode checked until the change is confirmed.
+
+Change-Id: Ideb893f8f6c24e01b9928e1aa99373485be53f2f
+---
+ src/com/android/settings/security/UsbPortSecurityFragment.java | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/com/android/settings/security/UsbPortSecurityFragment.java b/src/com/android/settings/security/UsbPortSecurityFragment.java
+index 074cbe1f8ad..ed97e817583 100755
+--- a/src/com/android/settings/security/UsbPortSecurityFragment.java
++++ b/src/com/android/settings/security/UsbPortSecurityFragment.java
+@@ -136,6 +136,8 @@ public class UsbPortSecurityFragment extends RadioButtonPickerFragment {
+             return;
+         }
+         mPendingKey = selectedKey;
++        // Keep the current mode checked until the credential is confirmed.
++        updateCheckedState(getDefaultKey());
+         boolean launched = new ChooseLockSettingsHelper.Builder(getActivity(), this)
+                 .setRequestCode(REQ_CONFIRM_CREDENTIAL)
+                 .setTitle(getText(R.string.usbc_port_title))

@@ -1,0 +1,4 @@
+path: device/xiaomi/miatoll
+upstream: https://github.com/crdroidandroid/android_device_xiaomi_miatoll
+branch: 17.0
+base: 5a297dbf96498bac71ed9ea2260e9b86e5c03acc

@@ -1,0 +1,42 @@
+From 7a8c1384b9d32f549a6a546fef5edf0f67f83e46 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 13:29:06 +0300
+Subject: [PATCH 4/7] Settings: Wi-Fi hotspot: Use a new key for the auto-off
+ timeout list
+
+The catalyst metadata of the hotspot screen binds wifi_tether_auto_turn_off
+as a boolean preference, so reusing that key for a ListPreference crashes
+the page (ClassCastException in BooleanValuePreferenceBinding).
+
+Change-Id: I4d713614691b2a15105dfc4bfb420bdb8e26fd51
+---
+ res/xml/wifi_tether_settings.xml                             | 2 +-
+ src/com/android/settings/wifi/tether/WifiTetherSettings.java | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/res/xml/wifi_tether_settings.xml b/res/xml/wifi_tether_settings.xml
+index 46181874259..5d3c5854957 100644
+--- a/res/xml/wifi_tether_settings.xml
++++ b/res/xml/wifi_tether_settings.xml
+@@ -51,7 +51,7 @@
+         android:title="@string/wifi_hotspot_password_title"/>
+ 
+     <ListPreference
+-        android:key="wifi_tether_auto_turn_off"
++        android:key="wifi_tether_auto_off_timeout"
+         android:title="@string/wifi_hotspot_auto_off_title"
+         android:dialogTitle="@string/wifi_hotspot_auto_off_title"
+         android:summary="@string/summary_placeholder"/>
+diff --git a/src/com/android/settings/wifi/tether/WifiTetherSettings.java b/src/com/android/settings/wifi/tether/WifiTetherSettings.java
+index 7c98f04a870..5b3de0f9d49 100644
+--- a/src/com/android/settings/wifi/tether/WifiTetherSettings.java
++++ b/src/com/android/settings/wifi/tether/WifiTetherSettings.java
+@@ -69,7 +69,7 @@ public class WifiTetherSettings extends RestrictedDashboardFragment
+     @VisibleForTesting
+     static final String KEY_WIFI_TETHER_NETWORK_PASSWORD = "wifi_tether_network_password";
+     @VisibleForTesting
+-    static final String KEY_WIFI_TETHER_AUTO_OFF = "wifi_tether_auto_turn_off";
++    static final String KEY_WIFI_TETHER_AUTO_OFF = "wifi_tether_auto_off_timeout";
+     @VisibleForTesting
+     static final String KEY_WIFI_TETHER_MAXIMIZE_COMPATIBILITY =
+             WifiTetherMaximizeCompatibilityPreferenceController.PREF_KEY;

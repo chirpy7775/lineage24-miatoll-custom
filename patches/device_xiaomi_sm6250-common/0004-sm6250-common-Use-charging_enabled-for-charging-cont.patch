@@ -1,0 +1,42 @@
+From 3a3780702696630aa6b42db16c129ebd99ed2186 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 02:31:59 +0300
+Subject: [PATCH 04/16] sm6250-common: Use charging_enabled for charging
+ control bypass
+
+charging_enabled=0 votes chg_disable in qpnp-smb5: battery charging
+stops while the input keeps powering the device (bypass). Point the
+Lineage health HAL at it explicitly and advertise bypass support.
+
+Without this the HAL auto-detects input_suspend (toggle only):
+charging_enabled is chowned to system only later by
+init.qti.chg_policy.sh, after the HAL has probed the nodes. Set its
+ownership in ueventd as well.
+---
+ atoll.mk                    | 3 ++-
+ rootdir/etc/ueventd.qcom.rc | 1 +
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/atoll.mk b/atoll.mk
+index 7004dfd..2ac6153 100644
+--- a/atoll.mk
++++ b/atoll.mk
+@@ -196,7 +196,8 @@ PRODUCT_ENABLE_UFFD_GC := true
+ PRODUCT_PACKAGES += \
+     vendor.lineage.health-service.default
+ 
+-$(call soong_config_set_bool,lineage_health,charging_control_supports_bypass,false)
++$(call soong_config_set,lineage_health,charging_control_charging_path,/sys/class/power_supply/battery/charging_enabled)
++$(call soong_config_set_bool,lineage_health,charging_control_supports_bypass,true)
+ 
+ # Lights
+ PRODUCT_PACKAGES += \
+diff --git a/rootdir/etc/ueventd.qcom.rc b/rootdir/etc/ueventd.qcom.rc
+index 181a664..79e286e 100644
+--- a/rootdir/etc/ueventd.qcom.rc
++++ b/rootdir/etc/ueventd.qcom.rc
+@@ -484,3 +484,4 @@ firmware_directories /vendor/firmware_mnt/image/
+ 
+ # Charger
+ /sys/class/power_supply/battery   input_suspend      0660    system  system
++/sys/class/power_supply/battery   charging_enabled   0660    system  system

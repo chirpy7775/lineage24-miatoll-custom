@@ -1,0 +1,127 @@
+From 1bb89650b09b26d6890003a40caebfa284f115ff Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 17:09:34 +0300
+Subject: [PATCH 06/11] usb: dwc3-msm: Support USB-C port security states
+
+- usb_data_deny_new: when set, the data path is disabled once the current
+  connection goes away (cable unplugged or OTG device removed), so an
+  existing connection is kept but new ones are charging-only. With
+  nothing connected it takes effect right away.
+- usb_data_enabled=1 now replays the current extcon state, so a cable or
+  OTG device that is already plugged in works without replugging.
+---
+ drivers/usb/dwc3/dwc3-msm.c | 55 +++++++++++++++++++++++++++++++++++--
+ 1 file changed, 53 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/dwc3/dwc3-msm.c b/drivers/usb/dwc3/dwc3-msm.c
+index 6469364f89a6..2dadcacab708 100644
+--- a/drivers/usb/dwc3/dwc3-msm.c
++++ b/drivers/usb/dwc3/dwc3-msm.c
+@@ -348,6 +348,8 @@ struct dwc3_msm {
+ 	struct property *num_gsi_eps;
+ 	bool			dual_port;
+ 	bool			usb_data_enabled;
++	/* disable data on the next disconnect (port security "charging-only") */
++	bool			usb_data_deny_new;
+ };
+ 
+ #define USB_HSPHY_3P3_VOL_MIN		3050000 /* uV */
+@@ -3472,6 +3474,9 @@ static int dwc3_msm_id_notifier(struct notifier_block *nb,
+ 	dbg_event(0xFF, "id_state", mdwc->id_state);
+ 	queue_work(mdwc->dwc3_wq, &mdwc->resume_work);
+ 
++	if (id == DWC3_ID_FLOAT && mdwc->usb_data_deny_new)
++		mdwc->usb_data_enabled = false;
++
+ 	return NOTIFY_DONE;
+ }
+ 
+@@ -3544,6 +3549,9 @@ static int dwc3_msm_vbus_notifier(struct notifier_block *nb,
+ 	if ((dwc->dr_mode == USB_DR_MODE_OTG) && !mdwc->in_restart)
+ 		queue_work(mdwc->dwc3_wq, &mdwc->resume_work);
+ 
++	if (!event && mdwc->usb_data_deny_new)
++		mdwc->usb_data_enabled = false;
++
+ 	return NOTIFY_DONE;
+ }
+ 
+@@ -3858,19 +3866,60 @@ static ssize_t usb_data_enabled_store(struct device *dev,
+ {
+ 	struct dwc3_msm *mdwc = dev_get_drvdata(dev);
+ 
+-	if (kstrtobool(buf, &mdwc->usb_data_enabled))
++	bool enable;
++
++	if (kstrtobool(buf, &enable))
+ 		return -EINVAL;
+ 
+-	if (!mdwc->usb_data_enabled) {
++	if (!enable) {
++		mdwc->usb_data_enabled = false;
+ 		mdwc->vbus_active = false;
+ 		mdwc->id_state = DWC3_ID_FLOAT;
+ 		dwc3_ext_event_notify(mdwc);
++	} else if (!mdwc->usb_data_enabled) {
++		struct extcon_dev *edev = mdwc->extcon ?
++				mdwc->extcon[mdwc->ext_idx].edev : NULL;
++
++		mdwc->usb_data_enabled = true;
++		/* the notifiers ignored the current connection, replay it */
++		if (edev && extcon_get_state(edev, EXTCON_USB))
++			dwc3_msm_vbus_notifier(&mdwc->extcon[mdwc->ext_idx].vbus_nb,
++					true, edev);
++		else if (edev && extcon_get_state(edev, EXTCON_USB_HOST))
++			dwc3_msm_id_notifier(&mdwc->extcon[mdwc->ext_idx].id_nb,
++					true, edev);
+ 	}
+ 
+ 	return count;
+ }
+ static DEVICE_ATTR_RW(usb_data_enabled);
+ 
++static ssize_t usb_data_deny_new_show(struct device *dev,
++				      struct device_attribute *attr, char *buf)
++{
++	struct dwc3_msm *mdwc = dev_get_drvdata(dev);
++
++	return snprintf(buf, PAGE_SIZE, "%d\n", mdwc->usb_data_deny_new);
++}
++
++static ssize_t usb_data_deny_new_store(struct device *dev,
++				       struct device_attribute *attr,
++				       const char *buf, size_t count)
++{
++	struct dwc3_msm *mdwc = dev_get_drvdata(dev);
++
++	if (kstrtobool(buf, &mdwc->usb_data_deny_new))
++		return -EINVAL;
++
++	/* nothing is connected: there is no connection to keep */
++	if (mdwc->usb_data_deny_new && !mdwc->vbus_active &&
++			mdwc->id_state == DWC3_ID_FLOAT)
++		mdwc->usb_data_enabled = false;
++
++	return count;
++}
++static DEVICE_ATTR_RW(usb_data_deny_new);
++
+ static int dwc_dpdm_cb(struct notifier_block *nb, unsigned long evt, void *p)
+ {
+ 	struct dwc3_msm *mdwc = container_of(nb, struct dwc3_msm, dpdm_nb);
+@@ -4353,6 +4402,7 @@ static int dwc3_msm_probe(struct platform_device *pdev)
+ 	device_create_file(&pdev->dev, &dev_attr_usb_compliance_mode);
+ 	device_create_file(&pdev->dev, &dev_attr_bus_vote);
+ 	device_create_file(&pdev->dev, &dev_attr_usb_data_enabled);
++	device_create_file(&pdev->dev, &dev_attr_usb_data_deny_new);
+ 
+ 	return 0;
+ 
+@@ -4390,6 +4440,7 @@ static int dwc3_msm_remove(struct platform_device *pdev)
+ 
+ 	device_remove_file(&pdev->dev, &dev_attr_mode);
+ 	device_remove_file(&pdev->dev, &dev_attr_usb_data_enabled);
++	device_remove_file(&pdev->dev, &dev_attr_usb_data_deny_new);
+ 
+ 	if (mdwc->dpdm_nb.notifier_call) {
+ 		regulator_unregister_notifier(mdwc->dpdm_reg, &mdwc->dpdm_nb);

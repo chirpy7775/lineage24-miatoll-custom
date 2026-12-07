@@ -1,0 +1,89 @@
+From c5058dc769e5295c9e325706f602ddf0743ce725 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 18:51:45 +0300
+Subject: [PATCH 07/11] power: qpnp-smb5: Wait for VBUS removal when
+ re-attaching the charger
+
+Switching from fast to a 5 V speed while a PD/PPS contract is active
+opened CC for only 300 ms. The source kept VBUS at the contract voltage,
+so the port sat at ~7 V with a 100 mA limit and no charging until the
+source reset itself several seconds later.
+
+Keep CC open until VBUS is gone (up to 3 s, for legacy sources that keep
+VBUS on), ask QC adapters for 5 V first, and do it from a work item so
+the caller does not block.
+---
+ drivers/power/supply/qcom/qpnp-smb5.c | 40 +++++++++++++++++++++++++--
+ 1 file changed, 37 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/power/supply/qcom/qpnp-smb5.c b/drivers/power/supply/qcom/qpnp-smb5.c
+index 9fbe54ddf55e..2168e9950e84 100644
+--- a/drivers/power/supply/qcom/qpnp-smb5.c
++++ b/drivers/power/supply/qcom/qpnp-smb5.c
+@@ -275,10 +275,30 @@ static struct smb_charger *__fast_charge_chg;
+ static int __fast_charge = 2;
+ static bool __fast_charge_dt_hvdcp_disable;
+ 
+-static void smb5_fast_charge_reattach(struct smb_charger *chg)
++/*
++ * Re-attach the charger: open CC until the source has seen the detach and
++ * removed VBUS, then let it attach again under the new mode. A short fixed
++ * pulse is not enough: a source holding a PD/PPS contract may keep VBUS up,
++ * which leaves the port stuck at the old voltage with no charging until the
++ * source resets on its own. A legacy (Type-A) source keeps VBUS on; stop
++ * waiting after a few seconds then.
++ */
++#define FAST_CHARGE_VBUS_OFF_POLL_MS	100
++#define FAST_CHARGE_VBUS_OFF_MAX_MS	3000
++static void smb5_fast_charge_reattach_work(struct work_struct *work)
+ {
++	struct smb_charger *chg = __fast_charge_chg;
++	union power_supply_propval pval = {0, };
++	int waited, rc;
+ 	u8 ctrl;
+-	int rc;
++
++	if (!chg)
++		return;
++
++	/* QC 2.0/3.0 adapters: go back to 5 V before anything else */
++	if (chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
++	    chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP_3)
++		smblib_dp_dm(chg, POWER_SUPPLY_DP_DM_FORCE_5V);
+ 
+ 	rc = smblib_read(chg, TYPE_C_MODE_CFG_REG, &ctrl);
+ 	if (rc < 0)
+@@ -287,10 +307,24 @@ static void smb5_fast_charge_reattach(struct smb_charger *chg)
+ 			TYPEC_POWER_ROLE_CMD_MASK, TYPEC_DISABLE_CMD_BIT);
+ 	if (rc < 0)
+ 		return;
++
+ 	msleep(300);
++	for (waited = 300; waited < FAST_CHARGE_VBUS_OFF_MAX_MS;
++	     waited += FAST_CHARGE_VBUS_OFF_POLL_MS) {
++		rc = smblib_get_prop_usb_present(chg, &pval);
++		if (rc < 0 || !pval.intval)
++			break;
++		msleep(FAST_CHARGE_VBUS_OFF_POLL_MS);
++	}
++	/* let VBUS discharge fully before the source sees Rd again */
++	msleep(200);
++	pr_info("smb5: charger re-attached for speed mode %d (vbus %s after %d ms)\n",
++		__fast_charge, pval.intval ? "still on" : "off", waited);
++
+ 	smblib_masked_write(chg, TYPE_C_MODE_CFG_REG, TYPEC_POWER_ROLE_CMD_MASK,
+ 			ctrl & TYPEC_POWER_ROLE_CMD_MASK);
+ }
++static DECLARE_WORK(smb5_fast_charge_reattach, smb5_fast_charge_reattach_work);
+ 
+ static int fast_charge_set(const char *val, const struct kernel_param *kp)
+ {
+@@ -334,7 +368,7 @@ static int fast_charge_set(const char *val, const struct kernel_param *kp)
+ 		/* drop a fast contract now, or let a 5 V charger renegotiate */
+ 		if ((!fast && fast_now) ||
+ 		    (fast && chg->real_charger_type == POWER_SUPPLY_TYPE_USB_DCP))
+-			smb5_fast_charge_reattach(chg);
++			schedule_work(&smb5_fast_charge_reattach);
+ 	}
+ 
+ 	pr_info("smb5: charging speed mode %d\n", mode);

@@ -1,0 +1,62 @@
+From 4c43866b8b0e8ecde25a180ef7f29f31a7b684b2 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 02:20:57 +0300
+Subject: [PATCH 03/16] sm6250-common: Build RedCherry kernel from source
+
+Use the RedCherry source (swiitchOFF-miatoll/kernel_xiaomi_sm6250,
+branch 17, 606346b0) instead of the prebuilt Image/dtb/dtbo from
+crDroid. The prebuilt was built with clang r522817, which is not
+shipped in lineage-24.0; use r547379, the oldest one available.
+---
+ BoardConfigCommon.mk | 11 +++--------
+ atoll.mk             |  6 ------
+ 2 files changed, 3 insertions(+), 14 deletions(-)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 229c923..dc9ec6d 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -4,7 +4,6 @@
+ #
+ 
+ COMMON_PATH := device/xiaomi/sm6250-common
+-KERNEL_PATH := device/xiaomi/miatoll-kernel
+ 
+ # Architecture
+ TARGET_ARCH := arm64
+@@ -87,15 +86,11 @@ BOARD_KERNEL_CMDLINE += msm_rtb.filter=0x237
+ BOARD_KERNEL_CMDLINE += service_locator.enable=1
+ BOARD_KERNEL_CMDLINE += swiotlb=1
+ 
+-# Kernel headers
++# Kernel source (RedCherry)
+ TARGET_KERNEL_SOURCE := kernel/xiaomi/sm6250
+-
+-# Prebuilt source kernel
+-TARGET_NO_KERNEL_OVERRIDE := true
++TARGET_KERNEL_CLANG_VERSION := r547379
++BOARD_KERNEL_SEPARATED_DTBO := true
+ BOARD_INCLUDE_DTB_IN_BOOTIMG := true
+-BOARD_PREBUILT_DTBOIMAGE := $(KERNEL_PATH)/dtbo.img
+-BOARD_PREBUILT_DTBIMAGE_DIR := $(KERNEL_PATH)/dtb
+-BOARD_MKBOOTIMG_ARGS += --dtb $(BOARD_PREBUILT_DTBIMAGE_DIR)/cust-atoll-ab.dtb
+ 
+ # Media
+ TARGET_USES_ION := true
+diff --git a/atoll.mk b/atoll.mk
+index b92b865..7004dfd 100644
+--- a/atoll.mk
++++ b/atoll.mk
+@@ -192,12 +192,6 @@ PRODUCT_PACKAGES += \
+ # Kernel
+ PRODUCT_ENABLE_UFFD_GC := true
+ 
+-# Kernel Binary
+-TARGET_KERNEL_DIR ?= device/xiaomi/miatoll-kernel
+-LOCAL_KERNEL := $(TARGET_KERNEL_DIR)/Image
+-
+-PRODUCT_COPY_FILES += $(LOCAL_KERNEL):kernel
+-
+ # Lineage Health
+ PRODUCT_PACKAGES += \
+     vendor.lineage.health-service.default

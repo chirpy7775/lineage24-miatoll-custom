@@ -1,0 +1,200 @@
+From 4347372a28718239f80a03db120e515817e795fe Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 22:26:54 +0300
+Subject: [PATCH 13/16] sm6250-common: Torch strength control and MIUICamera
+ network policy
+
+- camera: libcameraservice extension for torch strength on the rear
+  torch channel the stock torch uses (led:torch_0): 20 levels of 10 mA,
+  up to the stock 200 mA (default), so the torch can only be dimmed;
+  sepolicy (own sysfs_camera_torch type) and init permissions for
+  cameraserver to write the torch brightness node.
+- overlay: MIUICamera and MIUIExtraPhoto start with network access off.
+---
+ atoll.mk                                      |  2 +
+ camera/Android.bp                             | 10 +++
+ camera/CameraProviderExtension.cpp            | 81 +++++++++++++++++++
+ .../SM6250Frameworks/res/values/config.xml    |  7 ++
+ rootdir/etc/init.qcom.rc                      |  2 +-
+ sepolicy/private/cameraserver.te              |  4 +
+ sepolicy/public/file.te                       |  3 +
+ sepolicy/vendor/genfs_contexts                |  1 +
+ 8 files changed, 109 insertions(+), 1 deletion(-)
+ create mode 100644 camera/Android.bp
+ create mode 100644 camera/CameraProviderExtension.cpp
+ create mode 100644 sepolicy/private/cameraserver.te
+ create mode 100644 sepolicy/public/file.te
+
+diff --git a/atoll.mk b/atoll.mk
+index a3bd847..8a897e5 100644
+--- a/atoll.mk
++++ b/atoll.mk
+@@ -91,6 +91,8 @@ PRODUCT_PACKAGES += \
+     android.hardware.camera.provider@2.4-service_64 \
+ 
+ $(call soong_config_set_bool,camera,override_format_from_reserved,true)
++$(call soong_config_set,camera,ext_lib,libcameraservice_ext_sm6250)
++$(call soong_config_set,libcameraservice,ext_lib,//device/xiaomi/sm6250-common:libcameraservice_ext_sm6250)
+ 
+ # DebugFS
+ PRODUCT_SET_DEBUGFS_RESTRICTIONS := true
+diff --git a/camera/Android.bp b/camera/Android.bp
+new file mode 100644
+index 0000000..5e65964
+--- /dev/null
++++ b/camera/Android.bp
+@@ -0,0 +1,10 @@
++//
++// SPDX-FileCopyrightText: The LineageOS Project
++// SPDX-License-Identifier: Apache-2.0
++//
++
++cc_library_static {
++    name: "libcameraservice_ext_sm6250",
++    srcs: ["CameraProviderExtension.cpp"],
++    header_libs: ["liblog_headers"],
++}
+diff --git a/camera/CameraProviderExtension.cpp b/camera/CameraProviderExtension.cpp
+new file mode 100644
+index 0000000..fb811ce
+--- /dev/null
++++ b/camera/CameraProviderExtension.cpp
+@@ -0,0 +1,81 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++#define LOG_TAG "CameraProviderExtension"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++#include <log/log.h>
++
++/*
++ * Torch strength for the rear flash. The stock torch lights only the first
++ * PM6150L torch channel (200 mA); the second one stays off.
++ *
++ * Never write 0: that makes the LED core drop the camera driver's torch
++ * trigger and the torch stops working until reboot. Turning the torch off
++ * is left to the camera HAL.
++ */
++
++namespace {
++
++constexpr const char* kTorchNodes[] = {
++        "/sys/class/leds/led:torch_0/brightness",
++};
++
++// Torch current, in mA: level * kStepMa. The channel allows 500 mA; the torch
++// is never brighter than stock (200 mA), it can only be dimmed.
++constexpr int32_t kStepMa = 10;
++constexpr int32_t kMaxLevel = 20;      // 200 mA, as the stock torch
++constexpr int32_t kDefaultLevel = 20;
++
++int32_t gLevel = kDefaultLevel;
++
++void writeCurrent(int32_t ma) {
++    char buf[16];
++    int len = snprintf(buf, sizeof(buf), "%d", ma);
++    for (const char* node : kTorchNodes) {
++        int fd = open(node, O_WRONLY | O_CLOEXEC);
++        if (fd < 0) {
++            ALOGE("Failed to open %s: %s", node, strerror(errno));
++            continue;
++        }
++        if (write(fd, buf, len) != len) {
++            ALOGE("Failed to write %s: %s", node, strerror(errno));
++        }
++        close(fd);
++    }
++}
++
++}  // namespace
++
++bool supportsTorchStrengthControlExt() {
++    return access(kTorchNodes[0], F_OK) == 0;
++}
++
++int32_t getTorchDefaultStrengthLevelExt() {
++    return kDefaultLevel;
++}
++
++int32_t getTorchMaxStrengthLevelExt() {
++    return kMaxLevel;
++}
++
++int32_t getTorchStrengthLevelExt() {
++    return gLevel;
++}
++
++void setTorchStrengthLevelExt(int32_t torchStrength, bool enabled) {
++    if (torchStrength < 1) torchStrength = 1;
++    if (torchStrength > kMaxLevel) torchStrength = kMaxLevel;
++    gLevel = torchStrength;
++    if (enabled) {
++        writeCurrent(torchStrength * kStepMa);
++    }
++}
+diff --git a/overlay/SM6250Frameworks/res/values/config.xml b/overlay/SM6250Frameworks/res/values/config.xml
+index 9924b3d..a4f6ac7 100644
+--- a/overlay/SM6250Frameworks/res/values/config.xml
++++ b/overlay/SM6250Frameworks/res/values/config.xml
+@@ -529,4 +529,11 @@
+ 
+     <!-- USB-C port security: data path through dwc3-msm usb_data_enabled / usb_data_deny_new -->
+     <bool name="config_usbPortSecuritySupported">true</bool>
++
++    <!-- MIUICamera and MIUIExtraPhoto are third-party builds: no network access unless
++         the user turns it on -->
++    <string-array name="config_networkAccessRestrictedByDefault" translatable="false">
++        <item>com.android.camera</item>
++        <item>com.miui.extraphoto</item>
++    </string-array>
+ </resources>
+diff --git a/rootdir/etc/init.qcom.rc b/rootdir/etc/init.qcom.rc
+index 59e99ea..a9f9859 100644
+--- a/rootdir/etc/init.qcom.rc
++++ b/rootdir/etc/init.qcom.rc
+@@ -157,7 +157,7 @@ on boot
+         chown system system /sys/class/leds/led:flash_0/brightness
+         chown system system /sys/class/leds/led:flash_1/brightness
+         chown system system /sys/class/leds/led:flash_2/brightness
+-        chown system system /sys/class/leds/led:torch_0/brightness
++        chown system camera /sys/class/leds/led:torch_0/brightness
+         chown system system /sys/class/leds/led:torch_1/brightness
+         chown system system /sys/class/leds/led:torch_2/brightness
+         chown system system /sys/class/leds/led:switch_0/brightness
+diff --git a/sepolicy/private/cameraserver.te b/sepolicy/private/cameraserver.te
+new file mode 100644
+index 0000000..db17d51
+--- /dev/null
++++ b/sepolicy/private/cameraserver.te
+@@ -0,0 +1,4 @@
++# Torch strength control (libcameraservice_ext_sm6250)
++allow cameraserver sysfs_leds:dir r_dir_perms;
++allow cameraserver sysfs_leds:lnk_file read;
++allow cameraserver sysfs_camera_torch:file rw_file_perms;
+diff --git a/sepolicy/public/file.te b/sepolicy/public/file.te
+new file mode 100644
+index 0000000..a71eadd
+--- /dev/null
++++ b/sepolicy/public/file.te
+@@ -0,0 +1,3 @@
++# Rear torch current (led:torch_0/brightness), written by cameraserver for
++# torch strength control
++type sysfs_camera_torch, fs_type, sysfs_type;
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index fd9a610..b476f3c 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -30,3 +30,4 @@ genfscon sysfs /devices/virtual/input/input4/wakeup
+ genfscon sysfs /devices/virtual/input/input5/wakeup                                                                                                        u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/virtual/input/input6/wakeup                                                                                                        u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /module/qpnp_smb5/parameters/fast_charge u:object_r:vendor_sysfs_battery_supply:s0
++genfscon sysfs /devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-05/c440000.qcom,spmi:qcom,pm6150l@5:qcom,leds@d300/leds/led:torch_0/brightness u:object_r:sysfs_camera_torch:s0

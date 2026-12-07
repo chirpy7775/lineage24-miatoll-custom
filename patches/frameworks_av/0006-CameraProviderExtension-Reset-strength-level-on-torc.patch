@@ -1,0 +1,35 @@
+From 6a7f937130d180322e8ef5651063db409033dbb2 Mon Sep 17 00:00:00 2001
+From: bengris32 <bengris32@protonmail.ch>
+Date: Sat, 7 Dec 2024 14:16:32 +0000
+Subject: [PATCH 6/9] CameraProviderExtension: Reset strength level on torch
+ off
+
+Change-Id: Ie96d5d62786023d1179529daeca24242dfcd0413
+Signed-off-by: bengris32 <bengris32@protonmail.ch>
+Signed-off-by: Pranav Vashi <neobuddy89@gmail.com>
+(cherry picked from commit 71125e3ffadb389e04649272fe2b8cf7d9f21a09)
+---
+ .../libcameraservice/common/CameraProviderManager.cpp  | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+index 14e3077228..1807db2577 100644
+--- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+@@ -711,7 +711,15 @@ status_t CameraProviderManager::setTorchMode(const std::string &id, bool enabled
+     }
+     saveRef(DeviceMode::TORCH, deviceInfo->mId, halCameraProvider);
+ 
+-    return deviceInfo->setTorchMode(enabled);
++    res = deviceInfo->setTorchMode(enabled);
++    if (!enabled &&
++        deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt()) {
++        // Need to reset torch strength back to default when torch is turned off
++        int32_t defaultLevel = getTorchDefaultStrengthLevelExt();
++        setTorchStrengthLevelExt(defaultLevel);
++        deviceInfo->mTorchStrengthLevel = defaultLevel;
++    }
++    return res;
+ }
+ 
+ status_t CameraProviderManager::setUpVendorTags() {

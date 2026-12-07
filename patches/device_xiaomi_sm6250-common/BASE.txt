@@ -1,0 +1,4 @@
+path: device/xiaomi/sm6250-common
+upstream: https://github.com/crdroidandroid/android_device_xiaomi_sm6250-common
+branch: 17.0
+base: 490d1bbd6fe1470ec7da766bc17d911f61c37257

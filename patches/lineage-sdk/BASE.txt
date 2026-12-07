@@ -1,0 +1,4 @@
+path: lineage-sdk
+upstream: https://github.com/LineageOS/android_lineage-sdk
+branch: lineage-24.0
+base: 501bc2129ccd4091a0c65545212ec857ef38d722

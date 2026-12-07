@@ -1,0 +1,33 @@
+From 049c661251c2a8572bdb4a792497fd5c96bf8515 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 18:31:12 +0300
+Subject: [PATCH 03/12] UsbDeviceManager: Defer to USB-C port security when
+ supported
+
+The LineageOS "Restrict USB" setting toggles usb_data_enabled through
+the USB HAL, the same kernel control that USB-C port security uses.
+Skip it on devices with config_usbPortSecuritySupported so it can never
+undo the port security state.
+
+Change-Id: Ibaca57a43035cf6ee440d9e73180e33e4c19422d
+---
+ .../usb/java/com/android/server/usb/UsbDeviceManager.java   | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/services/usb/java/com/android/server/usb/UsbDeviceManager.java b/services/usb/java/com/android/server/usb/UsbDeviceManager.java
+index dad657b08fc9..7f247108dfd7 100644
+--- a/services/usb/java/com/android/server/usb/UsbDeviceManager.java
++++ b/services/usb/java/com/android/server/usb/UsbDeviceManager.java
+@@ -2115,6 +2115,12 @@ public class UsbDeviceManager implements ActivityTaskManagerInternal.ScreenObser
+         public abstract void resetCb(int status);
+ 
+         public void setTrustRestrictUsb() {
++            // Superseded by the USB-C port security setting (UsbPortSecurityHooks), which
++            // drives the same kernel controls; don't let this override its state.
++            if (mContext.getResources().getBoolean(
++                    com.android.internal.R.bool.config_usbPortSecuritySupported)) {
++                return;
++            }
+             final int restrictUsb = LineageSettings.Global.getInt(mContentResolver,
+                     LineageSettings.Global.TRUST_RESTRICT_USB, 0);
+             // Effective immediately, ejects any connected USB devices.

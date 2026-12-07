@@ -1,0 +1,56 @@
+From 57f5ab9ccfa0478cd5b7f36953b572bf15f023f4 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 16:27:23 +0300
+Subject: [PATCH 10/16] sm6250-common: Map charging speeds to 5 V 1.5 A / 5 V 2
+ A / fast
+
+Use all three Lineage health fast charge modes (none/fast/super fast ->
+fast_charge 0/1/2) and relabel them in the lineage-sdk overlay so the
+Settings entry shows what each mode actually does.
+---
+ atoll.mk                                                  | 1 +
+ .../SM6250LineageSDK/res/values-ru/strings.xml            | 7 +++++++
+ overlay-lineage/SM6250LineageSDK/res/values/strings.xml   | 8 ++++++++
+ 3 files changed, 16 insertions(+)
+ create mode 100644 overlay-lineage/SM6250LineageSDK/res/values-ru/strings.xml
+ create mode 100644 overlay-lineage/SM6250LineageSDK/res/values/strings.xml
+
+diff --git a/atoll.mk b/atoll.mk
+index 079a003..a3bd847 100644
+--- a/atoll.mk
++++ b/atoll.mk
+@@ -209,6 +209,7 @@ $(call soong_config_set_bool,lineage_health,charging_control_supports_bypass,tru
+ $(call soong_config_set,lineage_health,fast_charge_node,/sys/module/qpnp_smb5/parameters/fast_charge)
+ $(call soong_config_set,lineage_health,fast_charge_value_none,0)
+ $(call soong_config_set,lineage_health,fast_charge_value_fast_charge,1)
++$(call soong_config_set,lineage_health,fast_charge_value_super_fast_charge,2)
+ 
+ # Lights
+ PRODUCT_PACKAGES += \
+diff --git a/overlay-lineage/SM6250LineageSDK/res/values-ru/strings.xml b/overlay-lineage/SM6250LineageSDK/res/values-ru/strings.xml
+new file mode 100644
+index 0000000..fbb5cf8
+--- /dev/null
++++ b/overlay-lineage/SM6250LineageSDK/res/values-ru/strings.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="charging_speed_slow">5 В, 1,5 А</string>
++    <string name="charging_speed_fast">5 В, 2 А</string>
++    <string name="charging_speed_super_fast">Быстрая</string>
++</resources>
+diff --git a/overlay-lineage/SM6250LineageSDK/res/values/strings.xml b/overlay-lineage/SM6250LineageSDK/res/values/strings.xml
+new file mode 100644
+index 0000000..c19fff1
+--- /dev/null
++++ b/overlay-lineage/SM6250LineageSDK/res/values/strings.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <!-- Charging speed modes map to qpnp_smb5 fast_charge 0/1/2 -->
++    <string name="charging_speed_slow">5 V, 1.5 A</string>
++    <string name="charging_speed_fast">5 V, 2 A</string>
++    <string name="charging_speed_super_fast">Fast</string>
++</resources>

@@ -1,0 +1,113 @@
+From 7dfeb597857161f70f91072af51bff65f34c29e0 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 16:27:23 +0300
+Subject: [PATCH 05/11] power: qpnp-smb5: Offer 5 V / 1.5 A and 5 V / 2 A
+ charging speeds
+
+fast_charge now takes 0/1/2:
+  2: fast, USB PD and QC/HVDCP allowed (default)
+  1: 5 V only, input current limited to 2 A
+  0: 5 V only, input current limited to 1.5 A
+The current limit is a usb_icl vote, so stricter limits from thermal or
+other voters still win.
+---
+ drivers/power/supply/qcom/qpnp-smb5.c | 68 +++++++++++++++++----------
+ 1 file changed, 42 insertions(+), 26 deletions(-)
+
+diff --git a/drivers/power/supply/qcom/qpnp-smb5.c b/drivers/power/supply/qcom/qpnp-smb5.c
+index 39adcb0ce944..9fbe54ddf55e 100644
+--- a/drivers/power/supply/qcom/qpnp-smb5.c
++++ b/drivers/power/supply/qcom/qpnp-smb5.c
+@@ -263,12 +263,16 @@ module_param_named(
+ );
+ 
+ /*
+- * Fast charging on/off at runtime (Lineage health HAL "fast charge" node).
+- * 0: no USB PD and no QC/HVDCP negotiation, i.e. 5 V only. A connected
+- * charger is re-attached so the change applies right away.
++ * Charging speed at runtime (Lineage health HAL "fast charge" node):
++ *   2: fast, USB PD and QC/HVDCP allowed (default)
++ *   1: 5 V only, input current limited to 2 A
++ *   0: 5 V only, input current limited to 1.5 A
++ * When the voltage mode changes, a connected charger is re-attached so the
++ * new mode applies right away.
+  */
++#define FAST_CHARGE_ICL_VOTER	"FAST_CHARGE_ICL_VOTER"
+ static struct smb_charger *__fast_charge_chg;
+-static bool __fast_charge = true;
++static int __fast_charge = 2;
+ static bool __fast_charge_dt_hvdcp_disable;
+ 
+ static void smb5_fast_charge_reattach(struct smb_charger *chg)
+@@ -291,37 +295,49 @@ static void smb5_fast_charge_reattach(struct smb_charger *chg)
+ static int fast_charge_set(const char *val, const struct kernel_param *kp)
+ {
+ 	struct smb_charger *chg = __fast_charge_chg;
+-	bool enable, fast_now;
+-	int rc;
++	bool was_fast, fast, fast_now;
++	int mode, rc;
+ 
+-	rc = kstrtobool(val, &enable);
++	rc = kstrtoint(val, 10, &mode);
+ 	if (rc)
+ 		return rc;
++	if (mode < 0 || mode > 2)
++		return -EINVAL;
+ 	if (!chg)
+ 		return -ENODEV;
+-	if (enable == __fast_charge)
++	if (mode == __fast_charge)
+ 		return 0;
+-	__fast_charge = enable;
++	was_fast = __fast_charge == 2;
++	fast = mode == 2;
++	__fast_charge = mode;
+ 
+-	if (enable) {
+-		chg->hvdcp_disable = __fast_charge_dt_hvdcp_disable;
+-		__pd_disabled = 0;
+-		smblib_hvdcp_detect_enable(chg, true);
+-	} else {
+-		smblib_hvdcp_detect_enable(chg, false);
+-		chg->hvdcp_disable = true;
+-		__pd_disabled = 1;
+-	}
++	if (fast)
++		vote(chg->usb_icl_votable, FAST_CHARGE_ICL_VOTER, false, 0);
++	else
++		vote(chg->usb_icl_votable, FAST_CHARGE_ICL_VOTER, true,
++				mode == 1 ? 2000000 : 1500000);
++
++	if (fast != was_fast) {
++		if (fast) {
++			chg->hvdcp_disable = __fast_charge_dt_hvdcp_disable;
++			__pd_disabled = 0;
++			smblib_hvdcp_detect_enable(chg, true);
++		} else {
++			smblib_hvdcp_detect_enable(chg, false);
++			chg->hvdcp_disable = true;
++			__pd_disabled = 1;
++		}
+ 
+-	fast_now = chg->pd_active ||
+-		chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
+-		chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP_3;
+-	/* drop a fast contract now, or let a 5 V charger renegotiate */
+-	if ((!enable && fast_now) ||
+-	    (enable && chg->real_charger_type == POWER_SUPPLY_TYPE_USB_DCP))
+-		smb5_fast_charge_reattach(chg);
++		fast_now = chg->pd_active ||
++			chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
++			chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP_3;
++		/* drop a fast contract now, or let a 5 V charger renegotiate */
++		if ((!fast && fast_now) ||
++		    (fast && chg->real_charger_type == POWER_SUPPLY_TYPE_USB_DCP))
++			smb5_fast_charge_reattach(chg);
++	}
+ 
+-	pr_info("smb5: fast charging %s\n", enable ? "enabled" : "disabled");
++	pr_info("smb5: charging speed mode %d\n", mode);
+ 	return 0;
+ }
+ 

@@ -1,0 +1,8 @@
+*.zip
+*.img
+*.pk8
+*.p12
+*.jks
+*.keystore
+*.x509.pem
+/keys/

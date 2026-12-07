@@ -1,0 +1,317 @@
+From c224d2e3ecbbdf529f0737106256ad5b92ab78c2 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 17:09:33 +0300
+Subject: [PATCH 6/7] Settings: Add USB-C port security setting
+
+Security & privacy > More security & privacy > USB-C port, owner only,
+on devices with config_usbPortSecuritySupported. Modes and texts follow
+GrapheneOS (a9b957b40 "add USB-C port and pogo pins security setting");
+changing the mode requires confirming the device credential.
+
+Change-Id: I40b26015823146711fcfee0a1b01674635a2cae2
+---
+ res/values-ru/strings_usbc.xml                |  15 ++
+ res/values/strings_usbc.xml                   |  15 ++
+ res/xml/more_security_privacy_settings.xml    |  11 ++
+ res/xml/usbc_port_settings.xml                |   5 +
+ .../security/UsbPortSecurityFragment.java     | 170 ++++++++++++++++++
+ .../UsbPortSecurityPrefController.java        |  35 ++++
+ 6 files changed, 251 insertions(+)
+ create mode 100755 res/values-ru/strings_usbc.xml
+ create mode 100755 res/values/strings_usbc.xml
+ create mode 100755 res/xml/usbc_port_settings.xml
+ create mode 100755 src/com/android/settings/security/UsbPortSecurityFragment.java
+ create mode 100755 src/com/android/settings/security/UsbPortSecurityPrefController.java
+
+diff --git a/res/values-ru/strings_usbc.xml b/res/values-ru/strings_usbc.xml
+new file mode 100755
+index 00000000000..3b7a61624d8
+--- /dev/null
++++ b/res/values-ru/strings_usbc.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="usbc_port_title">Порт USB-C</string>
++    <string name="usbc_port_off_title">Выключен</string>
++    <string name="usbc_port_off_summary">Полностью отключает порт USB-C. Не влияет на отдельный режим зарядки, который включается, если выключить устройство и подключить его к зарядному устройству.</string>
++    <string name="usbc_port_charging_only_title">Только зарядка</string>
++    <string name="usbc_port_charging_only_summary">Отключает все функции порта USB-C, кроме зарядки.</string>
++    <string name="usbc_port_charging_only_when_locked_title">Только зарядка, когда заблокировано</string>
++    <string name="usbc_port_charging_only_when_locked_summary">Включает режим «только зарядка», когда устройство заблокировано, и выключает его после разблокировки. Если в момент блокировки к порту уже что-то подключено, режим включится только после отключения.</string>
++    <string name="usbc_port_charging_only_when_locked_afu_title">Только зарядка, когда заблокировано, кроме времени до первой разблокировки</string>
++    <string name="usbc_port_charging_only_when_locked_afu_summary">Работает так же, как режим «<xliff:g id="mode">%1$s</xliff:g>», но не ограничивает подключения до первой разблокировки после включения.</string>
++    <string name="usbc_port_on_title">Включён</string>
++    <string name="usbc_port_on_summary">Без ограничений.</string>
++</resources>
+diff --git a/res/values/strings_usbc.xml b/res/values/strings_usbc.xml
+new file mode 100755
+index 00000000000..a93a2474fe4
+--- /dev/null
++++ b/res/values/strings_usbc.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- USB-C port security, texts from GrapheneOS. SPDX-License-Identifier: Apache-2.0 -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="usbc_port_title">USB-C port</string>
++    <string name="usbc_port_off_title">Off</string>
++    <string name="usbc_port_off_summary">Turns off the USB-C port. Doesn’t impact the separate charging mode, which is activated by turning off the device and plugging it in to a charger.</string>
++    <string name="usbc_port_charging_only_title">Charging-only</string>
++    <string name="usbc_port_charging_only_summary">Turns off all non-charging USB-C port functionality.</string>
++    <string name="usbc_port_charging_only_when_locked_title">Charging-only when locked</string>
++    <string name="usbc_port_charging_only_when_locked_summary">Enables the charging-only mode when the device is locked and disables it when the device becomes unlocked. If the port is already plugged-in at the time when the device becomes locked, then the activation of charging-only mode will be delayed until the port is disconnected.</string>
++    <string name="usbc_port_charging_only_when_locked_afu_title">Charging-only when locked, except before first unlock</string>
++    <string name="usbc_port_charging_only_when_locked_afu_summary">This mode has the same behavior as the “<xliff:g id="mode">%1$s</xliff:g>” mode, except for an additional exemption for before-first-unlock connections.</string>
++    <string name="usbc_port_on_title">On</string>
++    <string name="usbc_port_on_summary">Does not add any restrictions.</string>
++</resources>
+diff --git a/res/xml/more_security_privacy_settings.xml b/res/xml/more_security_privacy_settings.xml
+index af3b5ecb22d..85e742a9f72 100644
+--- a/res/xml/more_security_privacy_settings.xml
++++ b/res/xml/more_security_privacy_settings.xml
+@@ -237,6 +237,17 @@
+         android:fragment="com.android.settings.security.MemtagPage"
+         settings:controller="com.android.settings.security.MemtagPagePreferenceController" />
+ 
++    <Preference
++
++        android:key="usbc_port"
++
++        android:title="@string/usbc_port_title"
++
++        android:fragment="com.android.settings.security.UsbPortSecurityFragment"
++
++        settings:controller="com.android.settings.security.UsbPortSecurityPrefController" />
++
++
+     <Preference
+         android:order="310"
+         android:key="binary_transparency_settings"
+diff --git a/res/xml/usbc_port_settings.xml b/res/xml/usbc_port_settings.xml
+new file mode 100755
+index 00000000000..ae9dca08e4d
+--- /dev/null
++++ b/res/xml/usbc_port_settings.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    android:title="@string/usbc_port_title" />
+diff --git a/src/com/android/settings/security/UsbPortSecurityFragment.java b/src/com/android/settings/security/UsbPortSecurityFragment.java
+new file mode 100755
+index 00000000000..074cbe1f8ad
+--- /dev/null
++++ b/src/com/android/settings/security/UsbPortSecurityFragment.java
+@@ -0,0 +1,170 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.settings.security;
++
++import android.app.Activity;
++import android.app.settings.SettingsEnums;
++import android.content.Context;
++import android.content.Intent;
++import android.ext.settings.UsbPortSecurity;
++import android.graphics.drawable.Drawable;
++import android.hardware.usb.UsbManager;
++
++import com.android.settings.R;
++import com.android.settings.password.ChooseLockSettingsHelper;
++import com.android.settings.widget.RadioButtonPickerFragment;
++import com.android.settingslib.widget.CandidateInfo;
++import com.android.settingslib.widget.SelectorWithWidgetPreference;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** USB-C port modes; changing the mode requires the device credential (as in GrapheneOS). */
++public class UsbPortSecurityFragment extends RadioButtonPickerFragment {
++    private static final int REQ_CONFIRM_CREDENTIAL = 1;
++
++    private static final int[] MODES = {
++            UsbPortSecurity.MODE_ALL_PORTS_DISABLED,
++            UsbPortSecurity.MODE_CHARGING_ONLY,
++            UsbPortSecurity.MODE_CHARGING_ONLY_WHEN_LOCKED,
++            UsbPortSecurity.MODE_CHARGING_ONLY_WHEN_LOCKED_AFU,
++            UsbPortSecurity.MODE_ALL_PORTS_ENABLED,
++    };
++
++    private String mPendingKey;
++
++    static int titleOf(int mode) {
++        switch (mode) {
++            case UsbPortSecurity.MODE_ALL_PORTS_DISABLED: return R.string.usbc_port_off_title;
++            case UsbPortSecurity.MODE_CHARGING_ONLY: return R.string.usbc_port_charging_only_title;
++            case UsbPortSecurity.MODE_CHARGING_ONLY_WHEN_LOCKED:
++                return R.string.usbc_port_charging_only_when_locked_title;
++            case UsbPortSecurity.MODE_CHARGING_ONLY_WHEN_LOCKED_AFU:
++                return R.string.usbc_port_charging_only_when_locked_afu_title;
++            default: return R.string.usbc_port_on_title;
++        }
++    }
++
++    private CharSequence summaryOf(int mode) {
++        switch (mode) {
++            case UsbPortSecurity.MODE_ALL_PORTS_DISABLED:
++                return getText(R.string.usbc_port_off_summary);
++            case UsbPortSecurity.MODE_CHARGING_ONLY:
++                return getText(R.string.usbc_port_charging_only_summary);
++            case UsbPortSecurity.MODE_CHARGING_ONLY_WHEN_LOCKED:
++                return getText(R.string.usbc_port_charging_only_when_locked_summary);
++            case UsbPortSecurity.MODE_CHARGING_ONLY_WHEN_LOCKED_AFU:
++                return getString(R.string.usbc_port_charging_only_when_locked_afu_summary,
++                        getString(R.string.usbc_port_charging_only_when_locked_title));
++            default:
++                return getText(R.string.usbc_port_on_summary);
++        }
++    }
++
++    private static final class ModeCandidate extends CandidateInfo {
++        private final int mMode;
++        private final CharSequence mLabel;
++
++        ModeCandidate(int mode, CharSequence label) {
++            super(true);
++            mMode = mode;
++            mLabel = label;
++        }
++
++        @Override
++        public CharSequence loadLabel() {
++            return mLabel;
++        }
++
++        @Override
++        public Drawable loadIcon() {
++            return null;
++        }
++
++        @Override
++        public String getKey() {
++            return Integer.toString(mMode);
++        }
++    }
++
++    @Override
++    protected int getPreferenceScreenResId() {
++        return R.xml.usbc_port_settings;
++    }
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.PAGE_UNKNOWN;
++    }
++
++    @Override
++    protected List<? extends CandidateInfo> getCandidates() {
++        List<ModeCandidate> out = new ArrayList<>();
++        for (int mode : MODES) {
++            out.add(new ModeCandidate(mode, getText(titleOf(mode))));
++        }
++        return out;
++    }
++
++    @Override
++    public void bindPreferenceExtra(SelectorWithWidgetPreference pref, String key,
++            CandidateInfo info, String defaultKey, String systemDefaultKey) {
++        pref.setSummary(summaryOf(Integer.parseInt(key)));
++        pref.setSingleLineTitle(false);
++    }
++
++    @Override
++    protected String getDefaultKey() {
++        return Integer.toString(UsbPortSecurity.MODE_SETTING.get());
++    }
++
++    @Override
++    protected boolean setDefaultKey(String key) {
++        usbManager().updatePortSecuritySetting(Integer.parseInt(key));
++        return true;
++    }
++
++    private UsbManager usbManager() {
++        return getContext().getSystemService(UsbManager.class);
++    }
++
++    @Override
++    protected void onRadioButtonConfirmed(String selectedKey) {
++        if (selectedKey.equals(getDefaultKey())) {
++            return;
++        }
++        mPendingKey = selectedKey;
++        boolean launched = new ChooseLockSettingsHelper.Builder(getActivity(), this)
++                .setRequestCode(REQ_CONFIRM_CREDENTIAL)
++                .setTitle(getText(R.string.usbc_port_title))
++                .show();
++        if (!launched) {
++            // no screen lock: nothing to confirm
++            applyPending();
++        }
++    }
++
++    @Override
++    public void onActivityResult(int requestCode, int resultCode, Intent data) {
++        if (requestCode == REQ_CONFIRM_CREDENTIAL) {
++            if (resultCode == Activity.RESULT_OK) {
++                applyPending();
++            } else {
++                mPendingKey = null;
++                updateCandidates();
++            }
++            return;
++        }
++        super.onActivityResult(requestCode, resultCode, data);
++    }
++
++    private void applyPending() {
++        String key = mPendingKey;
++        mPendingKey = null;
++        if (key != null) {
++            super.onRadioButtonConfirmed(key);
++        }
++    }
++}
+diff --git a/src/com/android/settings/security/UsbPortSecurityPrefController.java b/src/com/android/settings/security/UsbPortSecurityPrefController.java
+new file mode 100755
+index 00000000000..ee9bc4d2abf
+--- /dev/null
++++ b/src/com/android/settings/security/UsbPortSecurityPrefController.java
+@@ -0,0 +1,35 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.settings.security;
++
++import android.content.Context;
++import android.ext.settings.UsbPortSecurity;
++import android.os.UserManager;
++
++import com.android.settings.R;
++import com.android.settings.core.BasePreferenceController;
++
++/** "USB-C port" entry: owner only, on devices that support port security. */
++public class UsbPortSecurityPrefController extends BasePreferenceController {
++
++    public UsbPortSecurityPrefController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        if (!mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_usbPortSecuritySupported)) {
++            return UNSUPPORTED_ON_DEVICE;
++        }
++        UserManager um = mContext.getSystemService(UserManager.class);
++        return um != null && um.isSystemUser() ? AVAILABLE : DISABLED_FOR_USER;
++    }
++
++    @Override
++    public CharSequence getSummary() {
++        return mContext.getText(UsbPortSecurityFragment.titleOf(UsbPortSecurity.MODE_SETTING.get()));
++    }
++}

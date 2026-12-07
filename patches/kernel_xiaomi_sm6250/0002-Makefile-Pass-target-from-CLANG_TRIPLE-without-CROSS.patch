@@ -1,0 +1,28 @@
+From df2a8e540abc0d7b2f8c09b6a38a95d9bf70e5d1 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 02:41:14 +0300
+Subject: [PATCH 02/11] Makefile: Pass --target from CLANG_TRIPLE without
+ CROSS_COMPILE
+
+lineage-24.0 ships no GNU aarch64 cross toolchain and builds the
+kernel with LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu-, but
+no CROSS_COMPILE. Without a --target clang then compiles for the
+host (x86_64) and the build fails in asm-offsets.
+---
+ Makefile | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/Makefile b/Makefile
+index 84a712180a7c..02264ca4f856 100644
+--- a/Makefile
++++ b/Makefile
+@@ -528,6 +528,9 @@ endif
+ GCC_TOOLCHAIN_DIR := $(dir $(shell which $(CROSS_COMPILE)elfedit))
+ CLANG_FLAGS	+= --prefix=$(GCC_TOOLCHAIN_DIR)$(notdir $(CROSS_COMPILE))
+ GCC_TOOLCHAIN	:= $(realpath $(GCC_TOOLCHAIN_DIR)/..)
++else ifneq ($(CLANG_TRIPLE),)
++# LLVM-only build (no GNU cross toolchain): still tell clang the target
++CLANG_FLAGS	+= --target=$(notdir $(CLANG_TRIPLE:%-=%))
+ endif
+ ifneq ($(GCC_TOOLCHAIN),)
+ CLANG_FLAGS	+= --gcc-toolchain=$(GCC_TOOLCHAIN)

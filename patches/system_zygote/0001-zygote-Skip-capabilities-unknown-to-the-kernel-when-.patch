@@ -1,0 +1,44 @@
+From e5288b0d6bad66b418651aa7cfb3328162205f6d Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sun, 6 Dec 2026 19:43:48 +0300
+Subject: [PATCH] zygote: Skip capabilities unknown to the kernel when dropping
+ the bound
+
+The child drops every capability outside cap_bound from the bounding
+set, up to the last capability libcap knows. Kernels older than Linux
+5.8/5.9 do not know CAP_PERFMON, CAP_BPF and CAP_CHECKPOINT_RESTORE,
+so PR_CAPBSET_READ fails with EINVAL and every zygote_next child
+aborts. App zygotes for Chromium's native-only sandboxed renderers
+then never start, and ActivityManager retries until system_server runs
+out of file descriptors.
+
+A capability the kernel does not know cannot be in the bounding set:
+treat EINVAL as "not within bound".
+
+Change-Id: I80ed4e61e4c7651d4f38e478b9c67bc4f86cb976
+---
+ zygote/src/child_process.rs | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/zygote/src/child_process.rs b/zygote/src/child_process.rs
+index f6ec741..222bda0 100644
+--- a/zygote/src/child_process.rs
++++ b/zygote/src/child_process.rs
+@@ -83,8 +83,15 @@ pub(crate) fn re_initialize(
+     if let Some(cap_bound) = spawn_params.cap_bound {
+         for flag in cap_bound.complement().iter() {
+             let cap = Capability::try_from(flag.bits().trailing_zeros()).unwrap();
+-            if cap::cap_within_bound(cap).expect("Failed to check capability bound") {
+-                cap::cap_drop_bound(cap).expect("Failed to drop capability bound");
++            match cap::cap_within_bound(cap) {
++                Ok(true) => cap::cap_drop_bound(cap).expect("Failed to drop capability bound"),
++                Ok(false) => {}
++                // Kernels older than the capability (e.g. CAP_PERFMON and later
++                // before Linux 5.8) reject it with EINVAL: it cannot be in the
++                // bounding set, so there is nothing to drop.
++                Err(cap::CapabilityError::GetCapBoundFailure(errno))
++                    if errno as i32 == libc::EINVAL => {}
++                Err(e) => panic!("Failed to check capability bound: {e}"),
+             }
+         }
+     }

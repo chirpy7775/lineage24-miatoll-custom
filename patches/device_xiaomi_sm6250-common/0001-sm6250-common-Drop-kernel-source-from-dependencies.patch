@@ -1,0 +1,25 @@
+From a043ac869091d0381d85879a3e49f943cfd98d58 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Fri, 4 Dec 2026 21:18:04 +0300
+Subject: [PATCH 01/16] sm6250-common: Drop kernel source from dependencies
+
+The kernel is a prebuilt (TARGET_NO_KERNEL_OVERRIDE) shipped in
+device/xiaomi/miatoll-kernel.
+---
+ lineage.dependencies | 4 ----
+ 1 file changed, 4 deletions(-)
+
+diff --git a/lineage.dependencies b/lineage.dependencies
+index 2710ef7..d8c38b2 100644
+--- a/lineage.dependencies
++++ b/lineage.dependencies
+@@ -6,9 +6,5 @@
+   {
+     "repository": "android_hardware_xiaomi",
+     "target_path": "hardware/xiaomi"
+-  },
+-  {
+-    "repository": "android_kernel_xiaomi_sm6250",
+-    "target_path": "kernel/xiaomi/sm6250"
+   }
+ ]

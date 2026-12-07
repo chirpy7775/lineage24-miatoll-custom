@@ -1,0 +1,4 @@
+path: hardware/nxp/nfc
+upstream: https://github.com/LineageOS/android_hardware_nxp_nfc
+branch: lineage-24.0
+base: 0b8bf91ca3a41a207ccb7429a553dac771433ca2

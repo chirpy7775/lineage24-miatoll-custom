@@ -1,0 +1,33 @@
+From aae229b2093583dfb5df6d5c50e85e05c1f8786c Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 11:36:19 +0300
+Subject: [PATCH] snxxx: Wait before retrying an NCI write to a standby NFCC
+
+phNxpNciHal_write_unlocked() retries a failed write up to
+MAX_RETRY_COUNT times back to back. On miatoll (PN557 via nq-nci)
+the NFCC needs a few ms to leave standby, so all retries fail within
+~1 ms, the HAL resets the NFCC and abort()s, and the service crashes
+on most boots and on some NFC enable cycles.
+
+Sleep 10 ms before each retry, like the TML layer already does in
+firmware download mode.
+
+Change-Id: Ib00131faa8ab4c282248ee98bb81ce7ef3c666ed
+---
+ snxxx/halimpl/hal/phNxpNciHal.cc | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/snxxx/halimpl/hal/phNxpNciHal.cc b/snxxx/halimpl/hal/phNxpNciHal.cc
+index 9a232f5..e9b2de2 100644
+--- a/snxxx/halimpl/hal/phNxpNciHal.cc
++++ b/snxxx/halimpl/hal/phNxpNciHal.cc
+@@ -1326,6 +1326,9 @@ retry:
+     if (nxpncihal_ctrl.retry_cnt++ < MAX_RETRY_COUNT) {
+       NXPLOG_NCIHAL_D(
+           "write_unlocked failed - NFCC Maybe in Standby Mode - Retry");
++      // Give the NFCC time to leave standby before retrying; back-to-back
++      // retries all land within ~1 ms and exhaust MAX_RETRY_COUNT.
++      usleep(10 * 1000);
+       goto retry;
+     } else {
+       NXPLOG_NCIHAL_E(

@@ -1,0 +1,1823 @@
+From 8d35d15c0d6ef3bab69ce511877ea8f703b19653 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 05:20:24 +0300
+Subject: [PATCH 06/16] sm6250-common: Add hotspot manager
+
+Network & internet > Hotspot manager, for the Wi-Fi hotspot only:
+- connected devices with name, IP, MAC and connection time
+- per-device rename and block, blocked list
+- allowlist mode with a connect request notification (allow/block)
+- max number of devices, hidden network, channel, auto-off timer
+- optional notification on new connections
+
+Uses SoftApConfiguration/SoftApCallback and TetheringManager client
+info; runs as a persistent system app.
+---
+ atoll.mk                                      |   4 +
+ hotspotmanager/Android.bp                     |  20 +
+ hotspotmanager/AndroidManifest.xml            |  42 ++
+ hotspotmanager/res/drawable/ic_block.xml      |   8 +
+ hotspotmanager/res/drawable/ic_device.xml     |   8 +
+ hotspotmanager/res/drawable/ic_edit.xml       |   8 +
+ hotspotmanager/res/drawable/ic_hotspot.xml    |   8 +
+ hotspotmanager/res/values-ru/strings.xml      | 111 +++++
+ hotspotmanager/res/values/strings.xml         | 105 +++++
+ hotspotmanager/res/xml/hotspot_main.xml       |  90 ++++
+ .../lineageos/hotspot/ClientListFragment.java | 119 +++++
+ .../org/lineageos/hotspot/DeviceFragment.java | 170 +++++++
+ .../lineageos/hotspot/HotspotActivity.java    |  46 ++
+ .../src/org/lineageos/hotspot/HotspotApp.java |  16 +
+ .../lineageos/hotspot/HotspotController.java  | 427 ++++++++++++++++++
+ .../org/lineageos/hotspot/MainFragment.java   | 357 +++++++++++++++
+ .../hotspot/NotificationActionReceiver.java   |  30 ++
+ .../org/lineageos/hotspot/Notifications.java  |  89 ++++
+ 18 files changed, 1658 insertions(+)
+ create mode 100755 hotspotmanager/Android.bp
+ create mode 100755 hotspotmanager/AndroidManifest.xml
+ create mode 100755 hotspotmanager/res/drawable/ic_block.xml
+ create mode 100755 hotspotmanager/res/drawable/ic_device.xml
+ create mode 100755 hotspotmanager/res/drawable/ic_edit.xml
+ create mode 100755 hotspotmanager/res/drawable/ic_hotspot.xml
+ create mode 100755 hotspotmanager/res/values-ru/strings.xml
+ create mode 100755 hotspotmanager/res/values/strings.xml
+ create mode 100755 hotspotmanager/res/xml/hotspot_main.xml
+ create mode 100755 hotspotmanager/src/org/lineageos/hotspot/ClientListFragment.java
+ create mode 100755 hotspotmanager/src/org/lineageos/hotspot/DeviceFragment.java
+ create mode 100755 hotspotmanager/src/org/lineageos/hotspot/HotspotActivity.java
+ create mode 100755 hotspotmanager/src/org/lineageos/hotspot/HotspotApp.java
+ create mode 100755 hotspotmanager/src/org/lineageos/hotspot/HotspotController.java
+ create mode 100755 hotspotmanager/src/org/lineageos/hotspot/MainFragment.java
+ create mode 100755 hotspotmanager/src/org/lineageos/hotspot/NotificationActionReceiver.java
+ create mode 100755 hotspotmanager/src/org/lineageos/hotspot/Notifications.java
+
+diff --git a/atoll.mk b/atoll.mk
+index 135f6c7..46a4d1b 100644
+--- a/atoll.mk
++++ b/atoll.mk
+@@ -192,6 +192,10 @@ PRODUCT_PACKAGES += \
+ # Kernel
+ PRODUCT_ENABLE_UFFD_GC := true
+ 
++# Hotspot manager
++PRODUCT_PACKAGES += \
++    HotspotManager
++
+ # Frequency limits
+ PRODUCT_PACKAGES += \
+     FreqLimit
+diff --git a/hotspotmanager/Android.bp b/hotspotmanager/Android.bp
+new file mode 100755
+index 0000000..dd3e8d0
+--- /dev/null
++++ b/hotspotmanager/Android.bp
+@@ -0,0 +1,20 @@
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++android_app {
++    name: "HotspotManager",
++    defaults: ["SettingsLibDefaults"],
++
++    srcs: ["src/**/*.java"],
++    resource_dirs: ["res"],
++
++    certificate: "platform",
++    platform_apis: true,
++    privileged: true,
++    system_ext_specific: true,
++
++    static_libs: [
++        "androidx.preference_preference",
++    ],
++}
+diff --git a/hotspotmanager/AndroidManifest.xml b/hotspotmanager/AndroidManifest.xml
+new file mode 100755
+index 0000000..b8d194b
+--- /dev/null
++++ b/hotspotmanager/AndroidManifest.xml
+@@ -0,0 +1,42 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++    package="org.lineageos.hotspot"
++    android:sharedUserId="android.uid.system">
++
++    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++
++    <application
++        android:name=".HotspotApp"
++        android:label="@string/app_title"
++        android:icon="@drawable/ic_hotspot"
++        android:persistent="true"
++        android:theme="@style/Theme.SubSettingsBase.Expressive">
++
++        <activity
++            android:name=".HotspotActivity"
++            android:exported="true"
++            android:label="@string/app_title"
++            android:launchMode="singleTask">
++            <intent-filter>
++                <action android:name="com.android.settings.action.IA_SETTINGS" />
++            </intent-filter>
++            <meta-data
++                android:name="com.android.settings.category"
++                android:value="com.android.settings.category.ia.network" />
++            <meta-data
++                android:name="com.android.settings.title"
++                android:resource="@string/app_title" />
++            <meta-data
++                android:name="com.android.settings.summary"
++                android:resource="@string/app_summary" />
++            <meta-data
++                android:name="com.android.settings.icon"
++                android:resource="@drawable/ic_hotspot" />
++        </activity>
++
++        <receiver
++            android:name=".NotificationActionReceiver"
++            android:exported="false" />
++    </application>
++</manifest>
+diff --git a/hotspotmanager/res/drawable/ic_block.xml b/hotspotmanager/res/drawable/ic_block.xml
+new file mode 100755
+index 0000000..0034b56
+--- /dev/null
++++ b/hotspotmanager/res/drawable/ic_block.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Material icon (Apache-2.0) -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24"
++    android:tint="?android:attr/colorControlNormal">
++    <path android:fillColor="@android:color/white" android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM4,12c0,-4.42 3.58,-8 8,-8 1.85,0 3.55,0.63 4.9,1.69L5.69,16.9C4.63,15.55 4,13.85 4,12zM12,20c-1.85,0 -3.55,-0.63 -4.9,-1.69L18.31,7.1C19.37,8.45 20,10.15 20,12c0,4.42 -3.58,8 -8,8z" />
++</vector>
+diff --git a/hotspotmanager/res/drawable/ic_device.xml b/hotspotmanager/res/drawable/ic_device.xml
+new file mode 100755
+index 0000000..0e65e89
+--- /dev/null
++++ b/hotspotmanager/res/drawable/ic_device.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Material icon (Apache-2.0) -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24"
++    android:tint="?android:attr/colorControlNormal">
++    <path android:fillColor="@android:color/white" android:pathData="M4,6h18L22,4L4,4c-1.1,0 -2,0.9 -2,2v11L0,17v3h14v-3L4,17L4,6zM23,8h-6c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h6c0.55,0 1,-0.45 1,-1L24,9c0,-0.55 -0.45,-1 -1,-1zM22,17h-4v-7h4v7z" />
++</vector>
+diff --git a/hotspotmanager/res/drawable/ic_edit.xml b/hotspotmanager/res/drawable/ic_edit.xml
+new file mode 100755
+index 0000000..4b67e68
+--- /dev/null
++++ b/hotspotmanager/res/drawable/ic_edit.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Material icon (Apache-2.0) -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24"
++    android:tint="?android:attr/colorControlNormal">
++    <path android:fillColor="@android:color/white" android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />
++</vector>
+diff --git a/hotspotmanager/res/drawable/ic_hotspot.xml b/hotspotmanager/res/drawable/ic_hotspot.xml
+new file mode 100755
+index 0000000..41ad01b
+--- /dev/null
++++ b/hotspotmanager/res/drawable/ic_hotspot.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Material icon (Apache-2.0) -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24"
++    android:tint="?android:attr/colorControlNormal">
++    <path android:fillColor="@android:color/white" android:pathData="M12,11c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM18,13c0,-3.31 -2.69,-6 -6,-6s-6,2.69 -6,6c0,2.22 1.21,4.15 3,5.19l1,-1.74c-1.19,-0.7 -2,-1.97 -2,-3.45 0,-2.21 1.79,-4 4,-4s4,1.79 4,4c0,1.48 -0.81,2.75 -2,3.45l1,1.74c1.79,-1.04 3,-2.97 3,-5.19zM12,3C6.48,3 2,7.48 2,13c0,3.7 2.01,6.92 4.99,8.65l1,-1.73C5.61,18.53 4,15.96 4,13c0,-4.42 3.58,-8 8,-8s8,3.58 8,8c0,2.96 -1.61,5.53 -4,6.92l1,1.73c2.99,-1.73 5,-4.95 5,-8.65 0,-5.52 -4.48,-10 -10,-10z" />
++</vector>
+diff --git a/hotspotmanager/res/values-ru/strings.xml b/hotspotmanager/res/values-ru/strings.xml
+new file mode 100755
+index 0000000..cc57940
+--- /dev/null
++++ b/hotspotmanager/res/values-ru/strings.xml
+@@ -0,0 +1,111 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="app_title">Управление точкой доступа</string>
++    <string name="app_summary">Подключённые устройства, доступ, скрытая сеть</string>
++    <string name="use_hotspot">Использовать точку доступа Wi‑Fi</string>
++
++    <string name="category_devices">Подключённые устройства</string>
++    <string name="category_devices_count">Подключённые устройства (<xliff:g id="n">%1$d</xliff:g>)</string>
++    <string name="hotspot_off_hint">Включите точку доступа, чтобы видеть устройства</string>
++    <string name="hotspot_starting">Точка доступа запускается…</string>
++    <string name="no_devices">Нет подключённых устройств</string>
++    <string name="unnamed_device">Устройство без имени</string>
++    <string name="getting_address">Получение адреса…</string>
++
++    <string name="category_access">Доступ</string>
++    <string name="allowlist_mode_title">Только разрешённые устройства</string>
++    <string name="allowlist_mode_summary_on">Новые устройства ждут вашего разрешения</string>
++    <string name="allowlist_mode_summary_off">Подключиться может любой, кто знает пароль</string>
++    <string name="allowlist_confirm">Устройства, подключённые сейчас, будут добавлены в разрешённые. Новые устройства смогут подключиться, только когда вы разрешите это в уведомлении.</string>
++    <string name="turn_on">Включить</string>
++    <string name="allowed_devices">Разрешённые устройства</string>
++    <string name="blocked_devices">Заблокированные устройства</string>
++    <string name="list_empty">Нет</string>
++    <string name="max_clients_title">Максимум устройств</string>
++    <string name="max_clients_unlimited">Без ограничения</string>
++    <string name="max_clients_unlimited_hw">Без ограничения (до <xliff:g id="n">%1$d</xliff:g>)</string>
++    <string name="not_supported">Не поддерживается на этом устройстве</string>
++
++    <string name="category_network">Сеть</string>
++    <string name="hidden_title">Скрытая сеть</string>
++    <string name="hidden_summary">Имя сети не транслируется, для подключения его нужно ввести вручную</string>
++    <string name="channel_title">Канал</string>
++    <string name="channel_auto">Автоматически</string>
++    <string name="channel_entry">Канал <xliff:g id="ch">%1$d</xliff:g></string>
++    <string name="channel_band_entry"><xliff:g id="band">%1$s</xliff:g> · канал <xliff:g id="ch">%2$d</xliff:g></string>
++    <string name="channel_dual_band">Недоступно, когда точка доступа работает в двух диапазонах сразу</string>
++    <string name="channel_unavailable">Включите точку доступа хотя бы раз, чтобы загрузить список каналов</string>
++    <string name="band_2g">2,4 ГГц</string>
++    <string name="band_5g">5 ГГц</string>
++    <string name="band_6g">6 ГГц</string>
++    <string name="auto_off_title">Автоотключение</string>
++    <string name="auto_off_never">Никогда</string>
++    <string name="auto_off_after">Через <xliff:g id="time">%1$s</xliff:g> без устройств</string>
++
++    <string name="category_notifications">Уведомления</string>
++    <string name="notify_new_title">Новые подключения</string>
++    <string name="notify_new_summary">Сообщать, когда к точке доступа подключается устройство</string>
++
++    <string name="footer_text">Имя сети, пароль и диапазон меняются в настройках «Точка доступа Wi‑Fi». Скрытая сеть и канал применяются после перезапуска точки доступа.</string>
++
++    <string name="restart_title">Перезапустить точку доступа?</string>
++    <string name="restart_message">Изменение вступит в силу после перезапуска. Подключённые устройства отключатся на несколько секунд.</string>
++    <string name="restart_now">Перезапустить</string>
++    <string name="later">Позже</string>
++    <string name="apply_failed">Не удалось применить настройку</string>
++
++    <string name="device_title">Устройство</string>
++    <string name="status_connected">Подключено</string>
++    <string name="status_not_connected">Не подключено</string>
++    <string name="category_details">Сведения</string>
++    <string name="detail_hostname">Имя устройства</string>
++    <string name="detail_ip">IP-адрес</string>
++    <string name="detail_mac">MAC-адрес</string>
++    <string name="detail_connected">Подключено в</string>
++    <string name="not_reported">Не сообщается</string>
++    <string name="action_rename">Переименовать</string>
++    <string name="rename_hint">Название</string>
++    <string name="save">Сохранить</string>
++    <string name="reset_name">Сбросить</string>
++    <string name="action_block">Заблокировать</string>
++    <string name="action_allow">Разрешить</string>
++    <string name="action_unblock">Разблокировать</string>
++    <string name="action_disallow">Убрать</string>
++    <string name="block_confirm_title">Заблокировать «<xliff:g id="name">%1$s</xliff:g>»?</string>
++    <string name="block_confirm_message">Устройство будет отключено и не сможет подключиться снова, пока вы его не разблокируете.</string>
++    <string name="blocked_toast">Устройство заблокировано</string>
++    <string name="unblock_confirm_title">Разблокировать «<xliff:g id="name">%1$s</xliff:g>»?</string>
++    <string name="unblock_confirm_message">Устройство снова сможет подключаться.</string>
++    <string name="disallow_confirm_title">Убрать «<xliff:g id="name">%1$s</xliff:g>» из разрешённых?</string>
++    <string name="disallow_confirm_message">Устройство будет отключено. В следующий раз ему придётся запросить разрешение.</string>
++    <string name="blocked_empty">Заблокированных устройств нет</string>
++    <string name="allowed_empty">Разрешённых устройств пока нет</string>
++    <string name="blocked_footer">Устройства различаются по MAC-адресу. Некоторые устройства время от времени меняют его и тогда появятся как новые.</string>
++    <string name="allowed_footer">Пока включён режим «Только разрешённые устройства», подключаться могут только они. Остальные присылают запрос в уведомлении.</string>
++
++    <string name="channel_new_devices">Новые подключения</string>
++    <string name="channel_requests">Запросы на подключение</string>
++    <string name="notif_new_title">Новое устройство в точке доступа</string>
++    <string name="notif_request_title">Устройство хочет подключиться</string>
++    <string name="notif_request_text"><xliff:g id="who">%1$s</xliff:g> пытается подключиться к вашей точке доступа</string>
++
++    <plurals name="devices_count">
++        <item quantity="one"><xliff:g id="n">%d</xliff:g> устройство</item>
++        <item quantity="few"><xliff:g id="n">%d</xliff:g> устройства</item>
++        <item quantity="many"><xliff:g id="n">%d</xliff:g> устройств</item>
++        <item quantity="other"><xliff:g id="n">%d</xliff:g> устройства</item>
++    </plurals>
++    <plurals name="minutes">
++        <item quantity="one"><xliff:g id="n">%d</xliff:g> минуту</item>
++        <item quantity="few"><xliff:g id="n">%d</xliff:g> минуты</item>
++        <item quantity="many"><xliff:g id="n">%d</xliff:g> минут</item>
++        <item quantity="other"><xliff:g id="n">%d</xliff:g> минуты</item>
++    </plurals>
++    <plurals name="hours">
++        <item quantity="one"><xliff:g id="n">%d</xliff:g> час</item>
++        <item quantity="few"><xliff:g id="n">%d</xliff:g> часа</item>
++        <item quantity="many"><xliff:g id="n">%d</xliff:g> часов</item>
++        <item quantity="other"><xliff:g id="n">%d</xliff:g> часа</item>
++    </plurals>
++</resources>
+diff --git a/hotspotmanager/res/values/strings.xml b/hotspotmanager/res/values/strings.xml
+new file mode 100755
+index 0000000..85cbd8e
+--- /dev/null
++++ b/hotspotmanager/res/values/strings.xml
+@@ -0,0 +1,105 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="app_title">Hotspot manager</string>
++    <string name="app_summary">Connected devices, access control, hidden network</string>
++    <string name="use_hotspot">Use Wi‑Fi hotspot</string>
++
++    <string name="category_devices">Connected devices</string>
++    <string name="category_devices_count">Connected devices (<xliff:g id="n">%1$d</xliff:g>)</string>
++    <string name="hotspot_off_hint">Turn on the hotspot to see connected devices</string>
++    <string name="hotspot_starting">Hotspot is starting…</string>
++    <string name="no_devices">No devices connected</string>
++    <string name="unnamed_device">Unnamed device</string>
++    <string name="getting_address">Getting address…</string>
++
++    <string name="category_access">Access</string>
++    <string name="allowlist_mode_title">Only allowed devices</string>
++    <string name="allowlist_mode_summary_on">New devices wait for your permission</string>
++    <string name="allowlist_mode_summary_off">Anyone with the password can connect</string>
++    <string name="allowlist_confirm">Devices connected now will be added to the allowed list. New devices will be able to connect only after you allow them in the notification.</string>
++    <string name="turn_on">Turn on</string>
++    <string name="allowed_devices">Allowed devices</string>
++    <string name="blocked_devices">Blocked devices</string>
++    <string name="list_empty">None</string>
++    <string name="max_clients_title">Maximum devices</string>
++    <string name="max_clients_unlimited">No limit</string>
++    <string name="max_clients_unlimited_hw">No limit (up to <xliff:g id="n">%1$d</xliff:g>)</string>
++    <string name="not_supported">Not supported by this device</string>
++
++    <string name="category_network">Network</string>
++    <string name="hidden_title">Hidden network</string>
++    <string name="hidden_summary">The network name isn’t broadcast; enter it manually to connect</string>
++    <string name="channel_title">Channel</string>
++    <string name="channel_auto">Automatic</string>
++    <string name="channel_entry">Channel <xliff:g id="ch">%1$d</xliff:g></string>
++    <string name="channel_band_entry"><xliff:g id="band">%1$s</xliff:g> · channel <xliff:g id="ch">%2$d</xliff:g></string>
++    <string name="channel_dual_band">Not available when the hotspot uses two bands at once</string>
++    <string name="channel_unavailable">Turn on the hotspot once to load the channel list</string>
++    <string name="band_2g">2.4 GHz</string>
++    <string name="band_5g">5 GHz</string>
++    <string name="band_6g">6 GHz</string>
++    <string name="auto_off_title">Turn off automatically</string>
++    <string name="auto_off_never">Never</string>
++    <string name="auto_off_after">After <xliff:g id="time">%1$s</xliff:g> without devices</string>
++
++    <string name="category_notifications">Notifications</string>
++    <string name="notify_new_title">New connections</string>
++    <string name="notify_new_summary">Notify when a device connects to the hotspot</string>
++
++    <string name="footer_text">Network name, password and band are in Wi‑Fi hotspot settings. Hidden network and channel take effect after the hotspot restarts.</string>
++
++    <string name="restart_title">Restart hotspot?</string>
++    <string name="restart_message">The change takes effect after a restart. Connected devices will be disconnected for a few seconds.</string>
++    <string name="restart_now">Restart</string>
++    <string name="later">Later</string>
++    <string name="apply_failed">Couldn’t apply the setting</string>
++
++    <string name="device_title">Device</string>
++    <string name="status_connected">Connected</string>
++    <string name="status_not_connected">Not connected</string>
++    <string name="category_details">Details</string>
++    <string name="detail_hostname">Device name</string>
++    <string name="detail_ip">IP address</string>
++    <string name="detail_mac">MAC address</string>
++    <string name="detail_connected">Connected at</string>
++    <string name="not_reported">Not reported</string>
++    <string name="action_rename">Rename</string>
++    <string name="rename_hint">Name</string>
++    <string name="save">Save</string>
++    <string name="reset_name">Reset</string>
++    <string name="action_block">Block</string>
++    <string name="action_allow">Allow</string>
++    <string name="action_unblock">Unblock</string>
++    <string name="action_disallow">Remove</string>
++    <string name="block_confirm_title">Block “<xliff:g id="name">%1$s</xliff:g>”?</string>
++    <string name="block_confirm_message">The device will be disconnected and won’t be able to connect again until you unblock it.</string>
++    <string name="blocked_toast">Device blocked</string>
++    <string name="unblock_confirm_title">Unblock “<xliff:g id="name">%1$s</xliff:g>”?</string>
++    <string name="unblock_confirm_message">The device will be able to connect again.</string>
++    <string name="disallow_confirm_title">Remove “<xliff:g id="name">%1$s</xliff:g>” from allowed?</string>
++    <string name="disallow_confirm_message">The device will be disconnected. Next time it will have to ask for permission.</string>
++    <string name="blocked_empty">No blocked devices</string>
++    <string name="allowed_empty">No allowed devices yet</string>
++    <string name="blocked_footer">Devices are identified by MAC address. Some devices change it from time to time and may then show up as a new device.</string>
++    <string name="allowed_footer">Only these devices can connect while “Only allowed devices” is on. Others get a request notification.</string>
++
++    <string name="channel_new_devices">New connections</string>
++    <string name="channel_requests">Connection requests</string>
++    <string name="notif_new_title">New device on your hotspot</string>
++    <string name="notif_request_title">Device wants to connect</string>
++    <string name="notif_request_text"><xliff:g id="who">%1$s</xliff:g> is trying to connect to your hotspot</string>
++
++    <plurals name="devices_count">
++        <item quantity="one"><xliff:g id="n">%d</xliff:g> device</item>
++        <item quantity="other"><xliff:g id="n">%d</xliff:g> devices</item>
++    </plurals>
++    <plurals name="minutes">
++        <item quantity="one"><xliff:g id="n">%d</xliff:g> minute</item>
++        <item quantity="other"><xliff:g id="n">%d</xliff:g> minutes</item>
++    </plurals>
++    <plurals name="hours">
++        <item quantity="one"><xliff:g id="n">%d</xliff:g> hour</item>
++        <item quantity="other"><xliff:g id="n">%d</xliff:g> hours</item>
++    </plurals>
++</resources>
+diff --git a/hotspotmanager/res/xml/hotspot_main.xml b/hotspotmanager/res/xml/hotspot_main.xml
+new file mode 100755
+index 0000000..875e6ec
+--- /dev/null
++++ b/hotspotmanager/res/xml/hotspot_main.xml
+@@ -0,0 +1,90 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto">
++
++    <com.android.settingslib.widget.MainSwitchPreference
++        android:key="hotspot_switch"
++        android:title="@string/use_hotspot" />
++
++    <PreferenceCategory
++        android:key="devices"
++        android:title="@string/category_devices"
++        app:iconSpaceReserved="false" />
++
++    <PreferenceCategory
++        android:key="access"
++        android:title="@string/category_access"
++        app:iconSpaceReserved="false">
++
++        <SwitchPreferenceCompat
++            android:key="allowlist_mode"
++            android:title="@string/allowlist_mode_title"
++            android:summaryOn="@string/allowlist_mode_summary_on"
++            android:summaryOff="@string/allowlist_mode_summary_off"
++            android:persistent="false"
++            app:iconSpaceReserved="false" />
++
++        <Preference
++            android:key="allowed_list"
++            android:title="@string/allowed_devices"
++            app:iconSpaceReserved="false" />
++
++        <Preference
++            android:key="blocked_list"
++            android:title="@string/blocked_devices"
++            app:iconSpaceReserved="false" />
++
++        <ListPreference
++            android:key="max_clients"
++            android:title="@string/max_clients_title"
++            android:dialogTitle="@string/max_clients_title"
++            android:persistent="false"
++            app:iconSpaceReserved="false" />
++    </PreferenceCategory>
++
++    <PreferenceCategory
++        android:key="network"
++        android:title="@string/category_network"
++        app:iconSpaceReserved="false">
++
++        <SwitchPreferenceCompat
++            android:key="hidden"
++            android:title="@string/hidden_title"
++            android:summary="@string/hidden_summary"
++            android:persistent="false"
++            app:iconSpaceReserved="false" />
++
++        <ListPreference
++            android:key="channel"
++            android:title="@string/channel_title"
++            android:dialogTitle="@string/channel_title"
++            android:persistent="false"
++            app:iconSpaceReserved="false" />
++
++        <ListPreference
++            android:key="auto_off"
++            android:title="@string/auto_off_title"
++            android:dialogTitle="@string/auto_off_title"
++            android:persistent="false"
++            app:iconSpaceReserved="false" />
++    </PreferenceCategory>
++
++    <PreferenceCategory
++        android:key="notifications"
++        android:title="@string/category_notifications"
++        app:iconSpaceReserved="false">
++
++        <SwitchPreferenceCompat
++            android:key="notify_new"
++            android:title="@string/notify_new_title"
++            android:summary="@string/notify_new_summary"
++            android:persistent="false"
++            app:iconSpaceReserved="false" />
++    </PreferenceCategory>
++
++    <com.android.settingslib.widget.FooterPreference
++        android:key="footer"
++        android:title="@string/footer_text"
++        android:selectable="false" />
++</PreferenceScreen>
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/ClientListFragment.java b/hotspotmanager/src/org/lineageos/hotspot/ClientListFragment.java
+new file mode 100755
+index 0000000..a984763
+--- /dev/null
++++ b/hotspotmanager/src/org/lineageos/hotspot/ClientListFragment.java
+@@ -0,0 +1,119 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.hotspot;
++
++import android.app.AlertDialog;
++import android.net.MacAddress;
++import android.net.wifi.SoftApConfiguration;
++import android.os.Bundle;
++import android.widget.Toast;
++
++import androidx.preference.Preference;
++import androidx.preference.PreferenceFragmentCompat;
++import androidx.preference.PreferenceScreen;
++
++import com.android.settingslib.widget.FooterPreference;
++
++import java.util.List;
++import java.util.Map;
++
++/** Allowed or blocked devices. */
++public class ClientListFragment extends PreferenceFragmentCompat
++        implements HotspotController.Listener, HotspotActivity.Titled {
++    private static final String ARG_BLOCKED = "blocked";
++
++    private HotspotController mHc;
++    private boolean mBlockedList;
++
++    static ClientListFragment newInstance(boolean blocked) {
++        ClientListFragment f = new ClientListFragment();
++        Bundle b = new Bundle();
++        b.putBoolean(ARG_BLOCKED, blocked);
++        f.setArguments(b);
++        return f;
++    }
++
++    @Override
++    public CharSequence getTitle() {
++        return getString(mBlockedList ? R.string.blocked_devices : R.string.allowed_devices);
++    }
++
++    @Override
++    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
++        mHc = HotspotController.get(requireContext());
++        mBlockedList = requireArguments().getBoolean(ARG_BLOCKED);
++        setPreferenceScreen(getPreferenceManager().createPreferenceScreen(requireContext()));
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        ((HotspotActivity) requireActivity()).updateTitle();
++        mHc.addListener(this);
++        refresh();
++    }
++
++    @Override
++    public void onPause() {
++        super.onPause();
++        mHc.removeListener(this);
++    }
++
++    @Override
++    public void onHotspotChanged() {
++        if (isResumed()) refresh();
++    }
++
++    private void refresh() {
++        PreferenceScreen screen = getPreferenceScreen();
++        screen.removeAll();
++        SoftApConfiguration cfg = mHc.getConfig();
++        List<MacAddress> macs = mBlockedList ? cfg.getBlockedClientList() : cfg.getAllowedClientList();
++
++        if (macs.isEmpty()) {
++            Preference empty = new Preference(requireContext());
++            empty.setSummary(mBlockedList ? R.string.blocked_empty : R.string.allowed_empty);
++            empty.setSelectable(false);
++            empty.setIconSpaceReserved(false);
++            screen.addPreference(empty);
++        }
++        for (Map.Entry<MacAddress, String> e : mHc.describe(macs).entrySet()) {
++            MacAddress mac = e.getKey();
++            String name = e.getValue();
++            Preference p = new Preference(requireContext());
++            p.setIcon(mBlockedList ? R.drawable.ic_block : R.drawable.ic_device);
++            p.setTitle(name != null ? name : getString(R.string.unnamed_device));
++            p.setSummary(mac.toString());
++            p.setOnPreferenceClickListener(x -> {
++                confirmRemove(mac, name != null ? name : mac.toString());
++                return true;
++            });
++            screen.addPreference(p);
++        }
++
++        FooterPreference footer = new FooterPreference(requireContext());
++        footer.setTitle(mBlockedList ? R.string.blocked_footer : R.string.allowed_footer);
++        screen.addPreference(footer);
++    }
++
++    private void confirmRemove(MacAddress mac, String who) {
++        AlertDialog.Builder b = new AlertDialog.Builder(requireContext());
++        if (mBlockedList) {
++            b.setTitle(getString(R.string.unblock_confirm_title, who))
++                    .setMessage(R.string.unblock_confirm_message)
++                    .setPositiveButton(R.string.action_unblock, (d, w) -> done(mHc.unblock(mac)));
++        } else {
++            b.setTitle(getString(R.string.disallow_confirm_title, who))
++                    .setMessage(R.string.disallow_confirm_message)
++                    .setPositiveButton(R.string.action_disallow, (d, w) -> done(mHc.disallow(mac)));
++        }
++        b.setNegativeButton(android.R.string.cancel, null).show();
++    }
++
++    private void done(boolean ok) {
++        if (!ok) Toast.makeText(requireContext(), R.string.apply_failed, Toast.LENGTH_SHORT).show();
++        refresh();
++    }
++}
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/DeviceFragment.java b/hotspotmanager/src/org/lineageos/hotspot/DeviceFragment.java
+new file mode 100755
+index 0000000..0bfc0a6
+--- /dev/null
++++ b/hotspotmanager/src/org/lineageos/hotspot/DeviceFragment.java
+@@ -0,0 +1,170 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.hotspot;
++
++import android.app.AlertDialog;
++import android.net.MacAddress;
++import android.os.Bundle;
++import android.text.InputType;
++import android.text.format.DateUtils;
++import android.widget.EditText;
++import android.widget.FrameLayout;
++import android.widget.Toast;
++
++import androidx.preference.Preference;
++import androidx.preference.PreferenceCategory;
++import androidx.preference.PreferenceFragmentCompat;
++import androidx.preference.PreferenceScreen;
++
++import com.android.settingslib.widget.ActionButtonsPreference;
++
++public class DeviceFragment extends PreferenceFragmentCompat
++        implements HotspotController.Listener, HotspotActivity.Titled {
++    private static final String ARG_MAC = "mac";
++
++    private HotspotController mHc;
++    private MacAddress mMac;
++    private Preference mHeader, mHost, mIp, mMacPref, mSince;
++
++    static DeviceFragment newInstance(MacAddress mac) {
++        DeviceFragment f = new DeviceFragment();
++        Bundle b = new Bundle();
++        b.putString(ARG_MAC, mac.toString());
++        f.setArguments(b);
++        return f;
++    }
++
++    @Override
++    public CharSequence getTitle() {
++        return getString(R.string.device_title);
++    }
++
++    @Override
++    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
++        mHc = HotspotController.get(requireContext());
++        mMac = MacAddress.fromString(requireArguments().getString(ARG_MAC));
++
++        PreferenceScreen screen = getPreferenceManager().createPreferenceScreen(requireContext());
++        setPreferenceScreen(screen);
++
++        mHeader = new Preference(requireContext());
++        mHeader.setIcon(R.drawable.ic_device);
++        mHeader.setSelectable(false);
++        screen.addPreference(mHeader);
++
++        ActionButtonsPreference buttons = new ActionButtonsPreference(requireContext());
++        buttons.setButton1Text(R.string.action_rename)
++                .setButton1Icon(R.drawable.ic_edit)
++                .setButton1OnClickListener(v -> rename())
++                .setButton2Text(R.string.action_block)
++                .setButton2Icon(R.drawable.ic_block)
++                .setButton2Enabled(mHc.canControlClients())
++                .setButton2OnClickListener(v -> confirmBlock());
++        screen.addPreference(buttons);
++
++        PreferenceCategory info = new PreferenceCategory(requireContext());
++        info.setTitle(R.string.category_details);
++        info.setIconSpaceReserved(false);
++        screen.addPreference(info);
++        mHost = detail(info, R.string.detail_hostname);
++        mIp = detail(info, R.string.detail_ip);
++        mMacPref = detail(info, R.string.detail_mac);
++        mSince = detail(info, R.string.detail_connected);
++    }
++
++    private Preference detail(PreferenceCategory cat, int title) {
++        Preference p = new Preference(requireContext());
++        p.setTitle(title);
++        p.setSelectable(false);
++        p.setIconSpaceReserved(false);
++        p.setCopyingEnabled(true);
++        cat.addPreference(p);
++        return p;
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        ((HotspotActivity) requireActivity()).updateTitle();
++        mHc.addListener(this);
++        refresh();
++    }
++
++    @Override
++    public void onPause() {
++        super.onPause();
++        mHc.removeListener(this);
++    }
++
++    @Override
++    public void onHotspotChanged() {
++        if (isResumed()) refresh();
++    }
++
++    private boolean isConnected() {
++        for (HotspotController.Client c : mHc.getConnectedClients()) {
++            if (c.mac.equals(mMac)) return true;
++        }
++        return false;
++    }
++
++    private void refresh() {
++        HotspotController.Client c = mHc.getClient(mMac);
++        String name = mHc.displayName(c);
++        mHeader.setTitle(name != null ? name : getString(R.string.unnamed_device));
++        boolean connected = isConnected();
++        mHeader.setSummary(connected ? R.string.status_connected : R.string.status_not_connected);
++        mHost.setSummary(c.hostname != null ? c.hostname : getString(R.string.not_reported));
++        mIp.setSummary(c.ipv4 != null ? c.ipv4
++                : getString(connected ? R.string.getting_address : R.string.not_reported));
++        mMacPref.setSummary(mMac.toString());
++        mSince.setVisible(connected && c.connectedSince > 0);
++        if (c.connectedSince > 0) {
++            mSince.setSummary(DateUtils.formatDateTime(requireContext(), c.connectedSince,
++                    DateUtils.FORMAT_SHOW_TIME) + " (" + DateUtils.getRelativeTimeSpanString(
++                    c.connectedSince, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS,
++                    DateUtils.FORMAT_ABBREV_RELATIVE) + ")");
++        }
++    }
++
++    private void rename() {
++        EditText edit = new EditText(requireContext());
++        edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
++        String alias = mHc.getAlias(mMac);
++        HotspotController.Client c = mHc.getClient(mMac);
++        edit.setText(alias != null ? alias : (c.hostname != null ? c.hostname : ""));
++        edit.setSelectAllOnFocus(true);
++        edit.setHint(R.string.rename_hint);
++        FrameLayout box = new FrameLayout(requireContext());
++        int pad = (int) (24 * getResources().getDisplayMetrics().density);
++        box.setPadding(pad, pad / 2, pad, 0);
++        box.addView(edit);
++        new AlertDialog.Builder(requireContext())
++                .setTitle(R.string.action_rename)
++                .setView(box)
++                .setPositiveButton(R.string.save, (d, w) -> mHc.setAlias(mMac, edit.getText().toString()))
++                .setNeutralButton(R.string.reset_name, (d, w) -> mHc.setAlias(mMac, null))
++                .setNegativeButton(android.R.string.cancel, null)
++                .show();
++    }
++
++    private void confirmBlock() {
++        String name = mHc.displayName(mMac);
++        String who = name != null ? name : mMac.toString();
++        new AlertDialog.Builder(requireContext())
++                .setTitle(getString(R.string.block_confirm_title, who))
++                .setMessage(R.string.block_confirm_message)
++                .setPositiveButton(R.string.action_block, (d, w) -> {
++                    if (mHc.block(mMac)) {
++                        Toast.makeText(requireContext(), R.string.blocked_toast, Toast.LENGTH_SHORT).show();
++                        requireActivity().getSupportFragmentManager().popBackStack();
++                    } else {
++                        Toast.makeText(requireContext(), R.string.apply_failed, Toast.LENGTH_SHORT).show();
++                    }
++                })
++                .setNegativeButton(android.R.string.cancel, null)
++                .show();
++    }
++}
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/HotspotActivity.java b/hotspotmanager/src/org/lineageos/hotspot/HotspotActivity.java
+new file mode 100755
+index 0000000..29a9218
+--- /dev/null
++++ b/hotspotmanager/src/org/lineageos/hotspot/HotspotActivity.java
+@@ -0,0 +1,46 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.hotspot;
++
++import android.os.Bundle;
++
++import androidx.fragment.app.Fragment;
++
++import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity;
++
++public class HotspotActivity extends CollapsingToolbarBaseActivity {
++    private static final int CONTENT = com.android.settingslib.collapsingtoolbar.R.id.content_frame;
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        if (savedInstanceState == null) {
++            getSupportFragmentManager().beginTransaction()
++                    .replace(CONTENT, new MainFragment())
++                    .commit();
++        }
++        getSupportFragmentManager().addOnBackStackChangedListener(this::updateTitle);
++        updateTitle();
++    }
++
++    /** Open a sub page (device details, allowed/blocked list). */
++    void open(Fragment f) {
++        getSupportFragmentManager().beginTransaction()
++                .setReorderingAllowed(true)
++                .replace(CONTENT, f)
++                .addToBackStack(null)
++                .commit();
++    }
++
++    void updateTitle() {
++        Fragment f = getSupportFragmentManager().findFragmentById(CONTENT);
++        CharSequence t = f instanceof Titled ? ((Titled) f).getTitle() : null;
++        setTitle(t != null ? t : getString(R.string.app_title));
++    }
++
++    interface Titled {
++        CharSequence getTitle();
++    }
++}
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/HotspotApp.java b/hotspotmanager/src/org/lineageos/hotspot/HotspotApp.java
+new file mode 100755
+index 0000000..be13e91
+--- /dev/null
++++ b/hotspotmanager/src/org/lineageos/hotspot/HotspotApp.java
+@@ -0,0 +1,16 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.hotspot;
++
++import android.app.Application;
++
++public class HotspotApp extends Application {
++    @Override
++    public void onCreate() {
++        super.onCreate();
++        Notifications.createChannels(this);
++        HotspotController.get(this).start();
++    }
++}
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/HotspotController.java b/hotspotmanager/src/org/lineageos/hotspot/HotspotController.java
+new file mode 100755
+index 0000000..20041d4
+--- /dev/null
++++ b/hotspotmanager/src/org/lineageos/hotspot/HotspotController.java
+@@ -0,0 +1,427 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.hotspot;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.net.LinkAddress;
++import android.net.MacAddress;
++import android.net.TetheredClient;
++import android.net.TetheringManager;
++import android.net.wifi.SoftApCapability;
++import android.net.wifi.SoftApConfiguration;
++import android.net.wifi.SoftApInfo;
++import android.net.wifi.SoftApState;
++import android.net.wifi.WifiClient;
++import android.net.wifi.WifiManager;
++import android.os.Handler;
++import android.os.Looper;
++import android.util.Log;
++import android.util.SparseIntArray;
++
++import java.net.Inet4Address;
++import java.util.ArrayList;
++import java.util.Collection;
++import java.util.Comparator;
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.Executor;
++import java.util.function.UnaryOperator;
++
++/**
++ * Single source of truth for the Wi-Fi hotspot: state, connected clients and
++ * the parts of SoftApConfiguration this app manages. Lives in the persistent
++ * app process; all callbacks run on the main thread.
++ */
++public final class HotspotController {
++    private static final String TAG = "HotspotManager";
++
++    static final String PREF_NOTIFY_NEW = "notify_new_devices";
++    private static final String PREF_ALIAS_PREFIX = "alias_";
++
++    /** A Wi-Fi client of the hotspot, connected now or remembered in a list. */
++    public static final class Client {
++        public final MacAddress mac;
++        public final String hostname;   // from DHCP, may be null
++        public final String ipv4;       // may be null right after association
++        public final long connectedSince; // 0 if not connected
++
++        Client(MacAddress mac, String hostname, String ipv4, long connectedSince) {
++            this.mac = mac;
++            this.hostname = hostname;
++            this.ipv4 = ipv4;
++            this.connectedSince = connectedSince;
++        }
++    }
++
++    public interface Listener {
++        void onHotspotChanged();
++    }
++
++    private static HotspotController sInstance;
++
++    private final Context mContext;
++    private final WifiManager mWifiManager;
++    private final TetheringManager mTetheringManager;
++    private final SharedPreferences mPrefs;
++    private final Handler mHandler = new Handler(Looper.getMainLooper());
++    private final Executor mExecutor = mHandler::post;
++    private final List<Listener> mListeners = new CopyOnWriteArrayList<>();
++
++    private int mApState = WifiManager.WIFI_AP_STATE_DISABLED;
++    private SoftApCapability mCapability;
++    /** AP instance id -> clients associated to it (bridged mode has two instances). */
++    private final Map<String, List<MacAddress>> mAssociated = new HashMap<>();
++    /** mac -> first time seen in the current hotspot session. */
++    private final Map<MacAddress, Long> mFirstSeen = new HashMap<>();
++    /** mac -> DHCP info (Wi-Fi tethering only). */
++    private final Map<MacAddress, TetheredClient> mTethered = new HashMap<>();
++    /** macs already announced with a "new device" notification this session. */
++    private final Set<MacAddress> mAnnounced = new HashSet<>();
++
++    private boolean mRestartPending;
++
++    public static synchronized HotspotController get(Context context) {
++        if (sInstance == null) {
++            sInstance = new HotspotController(context.getApplicationContext());
++        }
++        return sInstance;
++    }
++
++    private HotspotController(Context context) {
++        mContext = context;
++        mWifiManager = context.getSystemService(WifiManager.class);
++        mTetheringManager = context.getSystemService(TetheringManager.class);
++        mPrefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE);
++    }
++
++    void start() {
++        mWifiManager.registerSoftApCallback(mExecutor, mSoftApCallback);
++        mTetheringManager.registerTetheringEventCallback(mExecutor, mTetheringCallback);
++    }
++
++    // ---------------------------------------------------------------- listeners
++
++    public void addListener(Listener l) {
++        mListeners.add(l);
++    }
++
++    public void removeListener(Listener l) {
++        mListeners.remove(l);
++    }
++
++    private void notifyChanged() {
++        for (Listener l : mListeners) l.onHotspotChanged();
++    }
++
++    // ---------------------------------------------------------------- callbacks
++
++    private final WifiManager.SoftApCallback mSoftApCallback = new WifiManager.SoftApCallback() {
++        @Override
++        public void onStateChanged(SoftApState state) {
++            int old = mApState;
++            mApState = state.getState();
++            if (mApState != WifiManager.WIFI_AP_STATE_ENABLED) {
++                mAssociated.clear();
++                mFirstSeen.clear();
++                mTethered.clear();
++                mAnnounced.clear();
++            }
++            if (mRestartPending && mApState == WifiManager.WIFI_AP_STATE_DISABLED
++                    && old != WifiManager.WIFI_AP_STATE_DISABLED) {
++                mRestartPending = false;
++                startHotspot();
++            }
++            notifyChanged();
++        }
++
++        @Override
++        public void onConnectedClientsChanged(SoftApInfo info, List<WifiClient> clients) {
++            List<MacAddress> macs = new ArrayList<>();
++            for (WifiClient c : clients) macs.add(c.getMacAddress());
++            // One SoftApInfo per AP instance (two in bridged dual-band mode).
++            mAssociated.put(info.getBssid() + "@" + info.getFrequency(), macs);
++
++            Set<MacAddress> now = connectedMacs();
++            long t = System.currentTimeMillis();
++            for (MacAddress m : now) mFirstSeen.putIfAbsent(m, t);
++            mFirstSeen.keySet().retainAll(now);
++            mAnnounced.retainAll(now);
++            maybeAnnounceNewClients();
++            notifyChanged();
++        }
++
++        @Override
++        public void onCapabilityChanged(SoftApCapability capability) {
++            mCapability = capability;
++            notifyChanged();
++        }
++
++        @Override
++        public void onBlockedClientConnecting(WifiClient client, int blockedReason) {
++            if (blockedReason != WifiManager.SAP_CLIENT_BLOCK_REASON_CODE_BLOCKED_BY_USER) return;
++            MacAddress mac = client.getMacAddress();
++            SoftApConfiguration cfg = getConfig();
++            // Explicitly blocked devices stay silent; only unknown ones in allowlist mode ask.
++            if (cfg.getBlockedClientList().contains(mac)) return;
++            if (!cfg.isClientControlByUserEnabled()) return;
++            Notifications.showAccessRequest(mContext, mac, getAlias(mac));
++        }
++    };
++
++    private final TetheringManager.TetheringEventCallback mTetheringCallback =
++            new TetheringManager.TetheringEventCallback() {
++        @Override
++        public void onClientsChanged(Collection<TetheredClient> clients) {
++            mTethered.clear();
++            for (TetheredClient c : clients) {
++                if (c.getTetheringType() == TetheringManager.TETHERING_WIFI) {
++                    mTethered.put(c.getMacAddress(), c);
++                }
++            }
++            maybeAnnounceNewClients();
++            notifyChanged();
++        }
++    };
++
++    /** Announce once DHCP has given the client an address, so the notification shows IP/name. */
++    private void maybeAnnounceNewClients() {
++        if (!isNotifyNewDevicesEnabled()) return;
++        for (MacAddress mac : connectedMacs()) {
++            if (mAnnounced.contains(mac)) continue;
++            Client c = buildClient(mac);
++            if (c.ipv4 == null) continue;
++            mAnnounced.add(mac);
++            Notifications.showNewDevice(mContext, c, displayName(c));
++        }
++    }
++
++    // ---------------------------------------------------------------- state
++
++    public boolean isEnabled() {
++        return mApState == WifiManager.WIFI_AP_STATE_ENABLED;
++    }
++
++    public boolean isTransitioning() {
++        return mApState == WifiManager.WIFI_AP_STATE_ENABLING
++                || mApState == WifiManager.WIFI_AP_STATE_DISABLING || mRestartPending;
++    }
++
++    public SoftApConfiguration getConfig() {
++        return mWifiManager.getSoftApConfiguration();
++    }
++
++    public int getMaxSupportedClients() {
++        return mCapability != null ? mCapability.getMaxSupportedClients() : 0;
++    }
++
++    public int[] getSupportedChannels(int band) {
++        return mCapability != null ? mCapability.getSupportedChannelList(band) : new int[0];
++    }
++
++    public boolean canControlClients() {
++        return mCapability != null && mCapability.areFeaturesSupported(
++                SoftApCapability.SOFTAP_FEATURE_CLIENT_FORCE_DISCONNECT);
++    }
++
++    private Set<MacAddress> connectedMacs() {
++        Set<MacAddress> out = new HashSet<>();
++        for (List<MacAddress> l : mAssociated.values()) out.addAll(l);
++        return out;
++    }
++
++    /** Connected Wi-Fi clients, longest-connected first. */
++    public List<Client> getConnectedClients() {
++        List<Client> out = new ArrayList<>();
++        for (MacAddress mac : connectedMacs()) out.add(buildClient(mac));
++        out.sort(Comparator.comparingLong(c -> c.connectedSince));
++        return out;
++    }
++
++    public Client getClient(MacAddress mac) {
++        return buildClient(mac);
++    }
++
++    private Client buildClient(MacAddress mac) {
++        String host = null, ip = null;
++        TetheredClient tc = mTethered.get(mac);
++        if (tc != null) {
++            for (TetheredClient.AddressInfo ai : tc.getAddresses()) {
++                if (host == null && ai.getHostname() != null && !ai.getHostname().isEmpty()) {
++                    host = ai.getHostname();
++                }
++                LinkAddress la = ai.getAddress();
++                if (ip == null && la.getAddress() instanceof Inet4Address) {
++                    ip = la.getAddress().getHostAddress();
++                }
++            }
++        }
++        Long since = mFirstSeen.get(mac);
++        return new Client(mac, host, ip, since != null ? since : 0);
++    }
++
++    // ---------------------------------------------------------------- names
++
++    public String getAlias(MacAddress mac) {
++        return mPrefs.getString(PREF_ALIAS_PREFIX + mac, null);
++    }
++
++    public void setAlias(MacAddress mac, String alias) {
++        SharedPreferences.Editor e = mPrefs.edit();
++        if (alias == null || alias.trim().isEmpty()) {
++            e.remove(PREF_ALIAS_PREFIX + mac);
++        } else {
++            e.putString(PREF_ALIAS_PREFIX + mac, alias.trim());
++        }
++        e.apply();
++        notifyChanged();
++    }
++
++    /** Alias, else DHCP hostname, else null. */
++    public String displayName(Client c) {
++        String a = getAlias(c.mac);
++        return a != null ? a : c.hostname;
++    }
++
++    public String displayName(MacAddress mac) {
++        return displayName(buildClient(mac));
++    }
++
++    // ---------------------------------------------------------------- notifications pref
++
++    public boolean isNotifyNewDevicesEnabled() {
++        return mPrefs.getBoolean(PREF_NOTIFY_NEW, true);
++    }
++
++    public void setNotifyNewDevices(boolean enabled) {
++        mPrefs.edit().putBoolean(PREF_NOTIFY_NEW, enabled).apply();
++        if (enabled) mAnnounced.addAll(connectedMacs()); // don't announce who is already here
++    }
++
++    // ---------------------------------------------------------------- config changes
++
++    private boolean update(UnaryOperator<SoftApConfiguration.Builder> change) {
++        SoftApConfiguration cur = getConfig();
++        SoftApConfiguration next = change.apply(new SoftApConfiguration.Builder(cur)).build();
++        boolean ok = mWifiManager.setSoftApConfiguration(next);
++        if (!ok) Log.e(TAG, "setSoftApConfiguration failed");
++        notifyChanged();
++        return ok;
++    }
++
++    public boolean block(MacAddress mac) {
++        return update(b -> {
++            SoftApConfiguration cur = getConfig();
++            List<MacAddress> blocked = new ArrayList<>(cur.getBlockedClientList());
++            if (!blocked.contains(mac)) blocked.add(mac);
++            List<MacAddress> allowed = new ArrayList<>(cur.getAllowedClientList());
++            allowed.remove(mac);
++            return b.setBlockedClientList(blocked).setAllowedClientList(allowed);
++        });
++    }
++
++    public boolean unblock(MacAddress mac) {
++        return update(b -> {
++            List<MacAddress> blocked = new ArrayList<>(getConfig().getBlockedClientList());
++            blocked.remove(mac);
++            return b.setBlockedClientList(blocked);
++        });
++    }
++
++    public boolean allow(MacAddress mac) {
++        return update(b -> {
++            SoftApConfiguration cur = getConfig();
++            List<MacAddress> allowed = new ArrayList<>(cur.getAllowedClientList());
++            if (!allowed.contains(mac)) allowed.add(mac);
++            List<MacAddress> blocked = new ArrayList<>(cur.getBlockedClientList());
++            blocked.remove(mac);
++            return b.setAllowedClientList(allowed).setBlockedClientList(blocked);
++        });
++    }
++
++    public boolean disallow(MacAddress mac) {
++        return update(b -> {
++            List<MacAddress> allowed = new ArrayList<>(getConfig().getAllowedClientList());
++            allowed.remove(mac);
++            return b.setAllowedClientList(allowed);
++        });
++    }
++
++    /** Turning allowlist mode on keeps everyone connected right now (adds them as allowed). */
++    public boolean setAllowlistMode(boolean enabled) {
++        return update(b -> {
++            if (enabled) {
++                List<MacAddress> allowed = new ArrayList<>(getConfig().getAllowedClientList());
++                for (MacAddress m : connectedMacs()) if (!allowed.contains(m)) allowed.add(m);
++                b.setAllowedClientList(allowed);
++            }
++            return b.setClientControlByUserEnabled(enabled);
++        });
++    }
++
++    public boolean setMaxClients(int max) {
++        return update(b -> b.setMaxNumberOfClients(max));
++    }
++
++    public boolean setHidden(boolean hidden) {
++        return update(b -> b.setHiddenSsid(hidden));
++    }
++
++    /** channel 0 = automatic within {@code band}. */
++    public boolean setChannel(int band, int channel) {
++        return update(b -> {
++            SparseIntArray ch = new SparseIntArray();
++            ch.put(band, channel);
++            return b.setChannels(ch);
++        });
++    }
++
++    /** timeoutMs <= 0: never turn off. */
++    public boolean setAutoOff(long timeoutMs) {
++        return update(b -> timeoutMs <= 0 ? b.setAutoShutdownEnabled(false)
++                : b.setAutoShutdownEnabled(true).setShutdownTimeoutMillis(timeoutMs));
++    }
++
++    // ---------------------------------------------------------------- on/off
++
++    public void setHotspotEnabled(boolean enabled) {
++        if (enabled) {
++            startHotspot();
++        } else {
++            mTetheringManager.stopTethering(TetheringManager.TETHERING_WIFI);
++        }
++    }
++
++    /** Stop now, start again once the AP reports DISABLED. */
++    public void restartHotspot() {
++        if (!isEnabled()) return;
++        mRestartPending = true;
++        mTetheringManager.stopTethering(TetheringManager.TETHERING_WIFI);
++        notifyChanged();
++    }
++
++    private void startHotspot() {
++        mTetheringManager.startTethering(TetheringManager.TETHERING_WIFI, mExecutor,
++                new TetheringManager.StartTetheringCallback() {
++                    @Override
++                    public void onTetheringFailed(int error) {
++                        Log.e(TAG, "startTethering failed: " + error);
++                        notifyChanged();
++                    }
++                });
++    }
++
++    /** Ordered map helper for list UIs: mac -> display name (may be null). */
++    public Map<MacAddress, String> describe(List<MacAddress> macs) {
++        Map<MacAddress, String> out = new LinkedHashMap<>();
++        for (MacAddress m : macs) out.put(m, displayName(m));
++        return out;
++    }
++}
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/MainFragment.java b/hotspotmanager/src/org/lineageos/hotspot/MainFragment.java
+new file mode 100755
+index 0000000..7c95d94
+--- /dev/null
++++ b/hotspotmanager/src/org/lineageos/hotspot/MainFragment.java
+@@ -0,0 +1,357 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.hotspot;
++
++import android.app.AlertDialog;
++import android.net.wifi.SoftApConfiguration;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.text.format.DateUtils;
++import android.util.SparseIntArray;
++import android.widget.Toast;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++import androidx.preference.PreferenceCategory;
++import androidx.preference.PreferenceFragmentCompat;
++import androidx.preference.SwitchPreferenceCompat;
++
++import com.android.settingslib.widget.MainSwitchPreference;
++
++import java.util.ArrayList;
++import java.util.List;
++
++public class MainFragment extends PreferenceFragmentCompat
++        implements HotspotController.Listener, HotspotActivity.Titled {
++
++    private static final long[] AUTO_OFF_MS = {
++            0, 5 * 60_000L, 10 * 60_000L, 30 * 60_000L, 60 * 60_000L, 120 * 60_000L};
++    private static final int[] MAX_CLIENT_STEPS = {1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25};
++
++    private HotspotController mHc;
++    private final Handler mHandler = new Handler(Looper.getMainLooper());
++    private final Runnable mTicker = new Runnable() {
++        @Override
++        public void run() {
++            refreshDevices();
++            mHandler.postDelayed(this, DateUtils.MINUTE_IN_MILLIS);
++        }
++    };
++
++    private MainSwitchPreference mSwitch;
++    private PreferenceCategory mDevices;
++    private SwitchPreferenceCompat mAllowlist;
++    private Preference mAllowed;
++    private Preference mBlocked;
++    private ListPreference mMaxClients;
++    private SwitchPreferenceCompat mHidden;
++    private ListPreference mChannel;
++    private ListPreference mAutoOff;
++    private SwitchPreferenceCompat mNotifyNew;
++    private boolean mUpdating;
++
++    @Override
++    public CharSequence getTitle() {
++        return getString(R.string.app_title);
++    }
++
++    @Override
++    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
++        setPreferencesFromResource(R.xml.hotspot_main, rootKey);
++        mHc = HotspotController.get(requireContext());
++
++        mSwitch = findPreference("hotspot_switch");
++        mDevices = findPreference("devices");
++        mAllowlist = findPreference("allowlist_mode");
++        mAllowed = findPreference("allowed_list");
++        mBlocked = findPreference("blocked_list");
++        mMaxClients = findPreference("max_clients");
++        mHidden = findPreference("hidden");
++        mChannel = findPreference("channel");
++        mAutoOff = findPreference("auto_off");
++        mNotifyNew = findPreference("notify_new");
++
++        mSwitch.addOnSwitchChangeListener((button, checked) -> {
++            if (!mUpdating) mHc.setHotspotEnabled(checked);
++        });
++
++        mAllowlist.setOnPreferenceChangeListener((p, v) -> {
++            boolean on = (Boolean) v;
++            if (on) {
++                new AlertDialog.Builder(requireContext())
++                        .setTitle(R.string.allowlist_mode_title)
++                        .setMessage(R.string.allowlist_confirm)
++                        .setPositiveButton(R.string.turn_on, (d, w) -> apply(mHc.setAllowlistMode(true)))
++                        .setNegativeButton(android.R.string.cancel, null)
++                        .show();
++                return false;
++            }
++            apply(mHc.setAllowlistMode(false));
++            return false;
++        });
++        mAllowed.setOnPreferenceClickListener(p -> {
++            ((HotspotActivity) requireActivity()).open(ClientListFragment.newInstance(false));
++            return true;
++        });
++        mBlocked.setOnPreferenceClickListener(p -> {
++            ((HotspotActivity) requireActivity()).open(ClientListFragment.newInstance(true));
++            return true;
++        });
++        mMaxClients.setOnPreferenceChangeListener((p, v) -> {
++            apply(mHc.setMaxClients(Integer.parseInt((String) v)));
++            return false;
++        });
++        mHidden.setOnPreferenceChangeListener((p, v) -> {
++            if (apply(mHc.setHidden((Boolean) v))) offerRestart();
++            return false;
++        });
++        mChannel.setOnPreferenceChangeListener((p, v) -> {
++            String[] bc = ((String) v).split(":");
++            if (apply(mHc.setChannel(Integer.parseInt(bc[0]), Integer.parseInt(bc[1])))) {
++                offerRestart();
++            }
++            return false;
++        });
++        mAutoOff.setOnPreferenceChangeListener((p, v) -> {
++            apply(mHc.setAutoOff(Long.parseLong((String) v)));
++            return false;
++        });
++        mNotifyNew.setOnPreferenceChangeListener((p, v) -> {
++            mHc.setNotifyNewDevices((Boolean) v);
++            return true;
++        });
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        ((HotspotActivity) requireActivity()).updateTitle();
++        mHc.addListener(this);
++        refresh();
++        mHandler.postDelayed(mTicker, DateUtils.MINUTE_IN_MILLIS);
++    }
++
++    @Override
++    public void onPause() {
++        super.onPause();
++        mHc.removeListener(this);
++        mHandler.removeCallbacks(mTicker);
++    }
++
++    @Override
++    public void onHotspotChanged() {
++        if (isResumed()) refresh();
++    }
++
++    private boolean apply(boolean ok) {
++        if (!ok) Toast.makeText(requireContext(), R.string.apply_failed, Toast.LENGTH_SHORT).show();
++        refresh();
++        return ok;
++    }
++
++    /** Hidden SSID and channel only take effect when the AP restarts. */
++    private void offerRestart() {
++        if (!mHc.isEnabled()) return;
++        new AlertDialog.Builder(requireContext())
++                .setTitle(R.string.restart_title)
++                .setMessage(R.string.restart_message)
++                .setPositiveButton(R.string.restart_now, (d, w) -> mHc.restartHotspot())
++                .setNegativeButton(R.string.later, null)
++                .show();
++    }
++
++    // ------------------------------------------------------------------ refresh
++
++    private void refresh() {
++        mUpdating = true;
++        SoftApConfiguration cfg = mHc.getConfig();
++
++        mSwitch.setChecked(mHc.isEnabled());
++        mSwitch.setEnabled(!mHc.isTransitioning());
++
++        refreshDevices();
++
++        boolean control = mHc.canControlClients();
++        boolean allowlist = cfg.isClientControlByUserEnabled();
++        mAllowlist.setChecked(allowlist);
++        mAllowlist.setEnabled(control);
++        mAllowed.setVisible(allowlist);
++        mAllowed.setSummary(countSummary(cfg.getAllowedClientList().size()));
++        mBlocked.setSummary(countSummary(cfg.getBlockedClientList().size()));
++        mBlocked.setEnabled(control);
++        mMaxClients.setEnabled(control);
++        if (!control) {
++            mAllowlist.setSummary(R.string.not_supported);
++        }
++
++        refreshMaxClients(cfg);
++        mHidden.setChecked(cfg.isHiddenSsid());
++        refreshChannel(cfg);
++        refreshAutoOff(cfg);
++        mNotifyNew.setChecked(mHc.isNotifyNewDevicesEnabled());
++        mUpdating = false;
++    }
++
++    private void refreshDevices() {
++        if (mDevices == null) return;
++        mDevices.removeAll();
++        if (!mHc.isEnabled()) {
++            mDevices.setTitle(R.string.category_devices);
++            mDevices.addPreference(hint(mHc.isTransitioning()
++                    ? R.string.hotspot_starting : R.string.hotspot_off_hint));
++            return;
++        }
++        List<HotspotController.Client> clients = mHc.getConnectedClients();
++        mDevices.setTitle(getString(R.string.category_devices_count, clients.size()));
++        if (clients.isEmpty()) {
++            mDevices.addPreference(hint(R.string.no_devices));
++            return;
++        }
++        long now = System.currentTimeMillis();
++        for (HotspotController.Client c : clients) {
++            Preference p = new Preference(requireContext());
++            p.setKey("dev_" + c.mac);
++            p.setIcon(R.drawable.ic_device);
++            String name = mHc.displayName(c);
++            p.setTitle(name != null ? name : getString(R.string.unnamed_device));
++            StringBuilder s = new StringBuilder(c.ipv4 != null ? c.ipv4
++                    : getString(R.string.getting_address));
++            if (c.connectedSince > 0) {
++                s.append(" · ").append(DateUtils.getRelativeTimeSpanString(c.connectedSince, now,
++                        DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE));
++            }
++            p.setSummary(s);
++            p.setOnPreferenceClickListener(x -> {
++                ((HotspotActivity) requireActivity()).open(DeviceFragment.newInstance(c.mac));
++                return true;
++            });
++            mDevices.addPreference(p);
++        }
++    }
++
++    private Preference hint(int res) {
++        Preference p = new Preference(requireContext());
++        p.setSummary(res);
++        p.setSelectable(false);
++        p.setIconSpaceReserved(false);
++        return p;
++    }
++
++    private CharSequence countSummary(int n) {
++        return n == 0 ? getString(R.string.list_empty)
++                : getResources().getQuantityString(R.plurals.devices_count, n, n);
++    }
++
++    private void refreshMaxClients(SoftApConfiguration cfg) {
++        int hwMax = mHc.getMaxSupportedClients();
++        List<CharSequence> entries = new ArrayList<>();
++        List<CharSequence> values = new ArrayList<>();
++        entries.add(hwMax > 0 ? getString(R.string.max_clients_unlimited_hw, hwMax)
++                : getString(R.string.max_clients_unlimited));
++        values.add("0");
++        for (int n : MAX_CLIENT_STEPS) {
++            if (hwMax > 0 && n >= hwMax) break;
++            entries.add(getResources().getQuantityString(R.plurals.devices_count, n, n));
++            values.add(String.valueOf(n));
++        }
++        int cur = cfg.getMaxNumberOfClients();
++        if (cur > 0 && !values.contains(String.valueOf(cur))) {
++            entries.add(getResources().getQuantityString(R.plurals.devices_count, cur, cur));
++            values.add(String.valueOf(cur));
++        }
++        mMaxClients.setEntries(entries.toArray(new CharSequence[0]));
++        mMaxClients.setEntryValues(values.toArray(new CharSequence[0]));
++        mMaxClients.setValue(String.valueOf(cur));
++        mMaxClients.setSummary(cur > 0
++                ? getResources().getQuantityString(R.plurals.devices_count, cur, cur)
++                : getString(R.string.max_clients_unlimited));
++    }
++
++    private static String bandName(android.content.Context ctx, int band) {
++        switch (band) {
++            case SoftApConfiguration.BAND_2GHZ: return ctx.getString(R.string.band_2g);
++            case SoftApConfiguration.BAND_5GHZ: return ctx.getString(R.string.band_5g);
++            case SoftApConfiguration.BAND_6GHZ: return ctx.getString(R.string.band_6g);
++            default: return "";
++        }
++    }
++
++    private void refreshChannel(SoftApConfiguration cfg) {
++        SparseIntArray chans = cfg.getChannels();
++        if (chans.size() > 1) {
++            // Bridged (two simultaneous bands): per-band channels are not offered here.
++            mChannel.setEnabled(false);
++            mChannel.setSummary(R.string.channel_dual_band);
++            return;
++        }
++        int bandMask = chans.size() == 1 ? chans.keyAt(0) : cfg.getBand();
++        int curChannel = chans.size() == 1 ? chans.valueAt(0) : 0;
++
++        List<CharSequence> entries = new ArrayList<>();
++        List<CharSequence> values = new ArrayList<>();
++        entries.add(getString(R.string.channel_auto));
++        values.add(bandMask + ":0");
++        int[] bands = {SoftApConfiguration.BAND_2GHZ, SoftApConfiguration.BAND_5GHZ,
++                SoftApConfiguration.BAND_6GHZ};
++        boolean multi = Integer.bitCount(bandMask) > 1;
++        for (int band : bands) {
++            if ((bandMask & band) == 0) continue;
++            for (int ch : mHc.getSupportedChannels(band)) {
++                entries.add(multi ? getString(R.string.channel_band_entry, bandName(getContext(), band), ch)
++                        : getString(R.string.channel_entry, ch));
++                values.add(band + ":" + ch);
++            }
++        }
++        mChannel.setEnabled(entries.size() > 1);
++        mChannel.setEntries(entries.toArray(new CharSequence[0]));
++        mChannel.setEntryValues(values.toArray(new CharSequence[0]));
++        String curValue = bandMask + ":" + curChannel;
++        mChannel.setValue(curValue);
++        if (curChannel == 0) {
++            mChannel.setSummary(entries.size() > 1 ? getString(R.string.channel_auto)
++                    : getString(R.string.channel_unavailable));
++        } else {
++            mChannel.setSummary(getString(R.string.channel_band_entry,
++                    bandName(getContext(), bandMask), curChannel));
++        }
++    }
++
++    private void refreshAutoOff(SoftApConfiguration cfg) {
++        CharSequence[] entries = new CharSequence[AUTO_OFF_MS.length];
++        CharSequence[] values = new CharSequence[AUTO_OFF_MS.length];
++        for (int i = 0; i < AUTO_OFF_MS.length; i++) {
++            long ms = AUTO_OFF_MS[i];
++            entries[i] = ms == 0 ? getString(R.string.auto_off_never)
++                    : getString(R.string.auto_off_after, formatMinutes(ms));
++            values[i] = String.valueOf(ms);
++        }
++        mAutoOff.setEntries(entries);
++        mAutoOff.setEntryValues(values);
++
++        long cur;
++        if (!cfg.isAutoShutdownEnabled()) {
++            cur = 0;
++        } else {
++            cur = cfg.getShutdownTimeoutMillis();
++            if (cur <= 0) cur = 10 * 60_000L; // framework default
++        }
++        String curValue = String.valueOf(cur);
++        boolean known = false;
++        for (CharSequence v : values) known |= v.toString().equals(curValue);
++        if (known) mAutoOff.setValue(curValue);
++        mAutoOff.setSummary(cur == 0 ? getString(R.string.auto_off_never)
++                : getString(R.string.auto_off_after, formatMinutes(cur)));
++    }
++
++    private String formatMinutes(long ms) {
++        long min = ms / 60_000L;
++        if (min % 60 == 0) {
++            int h = (int) (min / 60);
++            return getResources().getQuantityString(R.plurals.hours, h, h);
++        }
++        return getResources().getQuantityString(R.plurals.minutes, (int) min, (int) min);
++    }
++}
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/NotificationActionReceiver.java b/hotspotmanager/src/org/lineageos/hotspot/NotificationActionReceiver.java
+new file mode 100755
+index 0000000..1b0c46a
+--- /dev/null
++++ b/hotspotmanager/src/org/lineageos/hotspot/NotificationActionReceiver.java
+@@ -0,0 +1,30 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.hotspot;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.net.MacAddress;
++
++public class NotificationActionReceiver extends BroadcastReceiver {
++    static final String ACTION_ALLOW = "org.lineageos.hotspot.ALLOW";
++    static final String ACTION_BLOCK = "org.lineageos.hotspot.BLOCK";
++    static final String EXTRA_MAC = "mac";
++
++    @Override
++    public void onReceive(Context context, Intent intent) {
++        String m = intent.getStringExtra(EXTRA_MAC);
++        if (m == null) return;
++        MacAddress mac = MacAddress.fromString(m);
++        HotspotController hc = HotspotController.get(context);
++        if (ACTION_ALLOW.equals(intent.getAction())) {
++            hc.allow(mac);
++        } else if (ACTION_BLOCK.equals(intent.getAction())) {
++            hc.block(mac);
++        }
++        Notifications.cancel(context, mac);
++    }
++}
+diff --git a/hotspotmanager/src/org/lineageos/hotspot/Notifications.java b/hotspotmanager/src/org/lineageos/hotspot/Notifications.java
+new file mode 100755
+index 0000000..53844a4
+--- /dev/null
++++ b/hotspotmanager/src/org/lineageos/hotspot/Notifications.java
+@@ -0,0 +1,89 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.hotspot;
++
++import android.app.Notification;
++import android.app.NotificationChannel;
++import android.app.NotificationManager;
++import android.app.PendingIntent;
++import android.content.Context;
++import android.content.Intent;
++import android.net.MacAddress;
++
++final class Notifications {
++    private static final String CH_NEW = "new_devices";
++    private static final String CH_REQUEST = "access_requests";
++
++    private Notifications() {}
++
++    static void createChannels(Context ctx) {
++        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
++        nm.createNotificationChannel(new NotificationChannel(CH_NEW,
++                ctx.getString(R.string.channel_new_devices), NotificationManager.IMPORTANCE_DEFAULT));
++        nm.createNotificationChannel(new NotificationChannel(CH_REQUEST,
++                ctx.getString(R.string.channel_requests), NotificationManager.IMPORTANCE_HIGH));
++    }
++
++    /** Stable per-device id so repeated events update one notification. */
++    static int idFor(MacAddress mac) {
++        return mac.hashCode();
++    }
++
++    static void showNewDevice(Context ctx, HotspotController.Client c, String name) {
++        String title = ctx.getString(R.string.notif_new_title);
++        String who = name != null ? name : ctx.getString(R.string.unnamed_device);
++        String text = c.ipv4 != null ? who + " · " + c.ipv4 : who;
++        Notification n = new Notification.Builder(ctx, CH_NEW)
++                .setSmallIcon(R.drawable.ic_hotspot)
++                .setContentTitle(title)
++                .setContentText(text)
++                .setContentIntent(openApp(ctx))
++                .setAutoCancel(true)
++                .addAction(new Notification.Action.Builder(null,
++                        ctx.getString(R.string.action_block),
++                        action(ctx, NotificationActionReceiver.ACTION_BLOCK, c.mac)).build())
++                .build();
++        ctx.getSystemService(NotificationManager.class).notify(idFor(c.mac), n);
++    }
++
++    static void showAccessRequest(Context ctx, MacAddress mac, String alias) {
++        String who = alias != null ? alias + " (" + mac + ")" : mac.toString();
++        Notification n = new Notification.Builder(ctx, CH_REQUEST)
++                .setSmallIcon(R.drawable.ic_hotspot)
++                .setContentTitle(ctx.getString(R.string.notif_request_title))
++                .setContentText(ctx.getString(R.string.notif_request_text, who))
++                .setStyle(new Notification.BigTextStyle()
++                        .bigText(ctx.getString(R.string.notif_request_text, who)))
++                .setContentIntent(openApp(ctx))
++                .setAutoCancel(true)
++                .setOnlyAlertOnce(true)
++                .addAction(new Notification.Action.Builder(null,
++                        ctx.getString(R.string.action_allow),
++                        action(ctx, NotificationActionReceiver.ACTION_ALLOW, mac)).build())
++                .addAction(new Notification.Action.Builder(null,
++                        ctx.getString(R.string.action_block),
++                        action(ctx, NotificationActionReceiver.ACTION_BLOCK, mac)).build())
++                .build();
++        ctx.getSystemService(NotificationManager.class).notify(idFor(mac), n);
++    }
++
++    static void cancel(Context ctx, MacAddress mac) {
++        ctx.getSystemService(NotificationManager.class).cancel(idFor(mac));
++    }
++
++    private static PendingIntent openApp(Context ctx) {
++        Intent i = new Intent(ctx, HotspotActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++        return PendingIntent.getActivity(ctx, 0, i,
++                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
++    }
++
++    private static PendingIntent action(Context ctx, String action, MacAddress mac) {
++        Intent i = new Intent(ctx, NotificationActionReceiver.class)
++                .setAction(action)
++                .putExtra(NotificationActionReceiver.EXTRA_MAC, mac.toString());
++        return PendingIntent.getBroadcast(ctx, (action + mac).hashCode(), i,
++                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
++    }
++}

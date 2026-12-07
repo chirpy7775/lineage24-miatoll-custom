@@ -1,0 +1,60 @@
+From ab2e87f168104f4abd5bc214dd0b3de13f2c5647 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 22:26:52 +0300
+Subject: [PATCH 08/11] leds: qpnp-flash-v2: Apply torch current changes while
+ lit
+
+The torch current is only programmed when a switch node is enabled, so a
+new brightness written while the torch is on had no effect until it was
+turned off and on again. Program the current (and IRES) of a lit torch
+right away; this is what torch strength control needs.
+---
+ drivers/leds/leds-qpnp-flash-v2.c | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/drivers/leds/leds-qpnp-flash-v2.c b/drivers/leds/leds-qpnp-flash-v2.c
+index 719b5fe07bd1..a3d66079e0f6 100644
+--- a/drivers/leds/leds-qpnp-flash-v2.c
++++ b/drivers/leds/leds-qpnp-flash-v2.c
+@@ -1236,6 +1236,31 @@ static void qpnp_flash_led_aggregate_max_current(struct flash_node_data *fnode)
+ 	fnode->prev_current_ma = fnode->current_ma;
+ }
+ 
++/*
++ * A torch current change made while the torch is lit (torch strength
++ * control) is only latched on the next switch enable; program it right
++ * away instead so the brightness changes without turning the torch off.
++ */
++static void qpnp_flash_led_update_lit_torch(struct qpnp_flash_led *led,
++					struct flash_node_data *fnode)
++{
++	u8 ires_mask = 0x3 << (fnode->id * 2);
++	int i;
++
++	for (i = 0; i < led->num_snodes; i++) {
++		if (!led->snode[i].enabled ||
++		    !(led->snode[i].led_mask & BIT(fnode->id)))
++			continue;
++
++		qpnp_flash_led_masked_write(led, FLASH_LED_REG_IRES(led->base),
++				ires_mask, fnode->ires_idx << (fnode->id * 2));
++		qpnp_flash_led_masked_write(led,
++				FLASH_LED_REG_TGR_CURRENT(led->base + fnode->id),
++				FLASH_LED_CURRENT_MASK, fnode->current_reg_val);
++		return;
++	}
++}
++
+ static void qpnp_flash_led_node_set(struct flash_node_data *fnode, int value)
+ {
+ 	int i = 0;
+@@ -1277,6 +1302,9 @@ static void qpnp_flash_led_node_set(struct flash_node_data *fnode, int value)
+ 	if (prgm_current_ma)
+ 		fnode->led_on = true;
+ 
++	if (prgm_current_ma && fnode->type == FLASH_LED_TYPE_TORCH)
++		qpnp_flash_led_update_lit_torch(led, fnode);
++
+ 	if (pmic_subtype != PMI632_SUBTYPE &&
+ 	       led->pdata->chgr_mitigation_sel == FLASH_SW_CHARGER_MITIGATION) {
+ 		qpnp_flash_led_aggregate_max_current(fnode);

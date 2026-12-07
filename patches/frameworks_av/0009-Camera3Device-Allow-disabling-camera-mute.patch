@@ -1,0 +1,40 @@
+From 1c094eb9945dba04849a077a1f1d329e5d947628 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sun, 6 Dec 2026 18:14:36 +0300
+Subject: [PATCH 9/9] Camera3Device: Allow disabling camera mute
+
+When the HAL advertises the SOLID_COLOR or BLACK test pattern, camera
+privacy mutes clients through it instead of disconnecting them. Some
+HALs advertise these modes without applying them, so apps keep getting
+the real image while the camera is blocked.
+
+Add ro.camera.disable_camera_mute to report no mute support for such
+devices: camera privacy then disconnects clients and shows the unblock
+dialog, as for devices without test patterns. Test patterns requested
+by apps are not affected.
+
+Change-Id: I48de9c6bdabc1fc2e59872390327d3b2f8876271
+---
+ .../camera/libcameraservice/device3/Camera3Device.cpp    | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/services/camera/libcameraservice/device3/Camera3Device.cpp b/services/camera/libcameraservice/device3/Camera3Device.cpp
+index ca159874fb..0c669e674f 100644
+--- a/services/camera/libcameraservice/device3/Camera3Device.cpp
++++ b/services/camera/libcameraservice/device3/Camera3Device.cpp
+@@ -201,6 +201,15 @@ status_t Camera3Device::initializeCommonLocked(sp<CameraProviderManager> manager
+         }
+     }
+ 
++    // Some HALs advertise a test pattern mode that they do not apply, so muting would still
++    // deliver the real image. Report no mute support for them: camera privacy then disconnects
++    // clients instead, as for devices without test patterns.
++    if (mSupportCameraMute && property_get_bool("ro.camera.disable_camera_mute", false)) {
++        ALOGI("%s: Camera %s: Camera mute disabled by ro.camera.disable_camera_mute",
++                __FUNCTION__, mId.c_str());
++        mSupportCameraMute = false;
++    }
++
+     camera_metadata_entry_t availableSettingsOverrides = mDeviceInfo.find(
+             ANDROID_CONTROL_AVAILABLE_SETTINGS_OVERRIDES);
+     for (size_t i = 0; i < availableSettingsOverrides.count; i++) {

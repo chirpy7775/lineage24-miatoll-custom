@@ -1,0 +1,24 @@
+From 2213f5041a81eaedd9eb667693889e6c67f147e7 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sun, 6 Dec 2026 00:16:41 +0300
+Subject: [PATCH 2/3] miuicamera-miatoll: Allow the APK-local JNI libs in
+ PRODUCT_COPY_FILES
+
+---
+ BoardConfig.mk | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 18f546a..a798257 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -7,6 +7,9 @@
+ # Inherit from the proprietary version
+ include vendor/xiaomi/miuicamera-miatoll/BoardConfigVendor.mk
+ 
++# MIUICamera / MIUIExtraPhoto keep their JNI libs next to the APKs
++BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
++
+ MIUICAMERA_PATH := device/xiaomi/miuicamera-miatoll
+ 
+ # Malloc

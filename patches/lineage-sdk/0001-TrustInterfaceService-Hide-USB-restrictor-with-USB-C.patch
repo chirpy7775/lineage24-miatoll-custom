@@ -1,0 +1,30 @@
+From a8405031f958adc55dc45a03f7f30b640e0c6fff Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 18:31:12 +0300
+Subject: [PATCH] TrustInterfaceService: Hide USB restrictor with USB-C port
+ security
+
+On devices with config_usbPortSecuritySupported the USB-C port setting
+in Security & privacy replaces "Restrict USB".
+
+Change-Id: Id27a1eb4c1966f62f5cc3614cec5f21f234e4284
+---
+ .../lineageos/platform/internal/TrustInterfaceService.java   | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/lineage/lib/main/java/org/lineageos/platform/internal/TrustInterfaceService.java b/lineage/lib/main/java/org/lineageos/platform/internal/TrustInterfaceService.java
+index 97d684ac..c2dc12cd 100644
+--- a/lineage/lib/main/java/org/lineageos/platform/internal/TrustInterfaceService.java
++++ b/lineage/lib/main/java/org/lineageos/platform/internal/TrustInterfaceService.java
+@@ -146,6 +146,11 @@ public class TrustInterfaceService extends LineageSystemService {
+     }
+ 
+     private boolean hasUsbRestrictorInternal() {
++        // The USB-C port security setting replaces the restrictor when supported.
++        if (mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_usbPortSecuritySupported)) {
++            return false;
++        }
+         DevicePolicyManager policyManager = mContext.getSystemService(DevicePolicyManager.class);
+         return policyManager != null && policyManager.canUsbDataSignalingBeDisabled();
+     }

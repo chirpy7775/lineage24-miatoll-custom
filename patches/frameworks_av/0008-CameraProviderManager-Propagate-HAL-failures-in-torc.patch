@@ -1,0 +1,76 @@
+From adf67689f5d79836b27271256b54ca7e4d8065b7 Mon Sep 17 00:00:00 2001
+From: kleidione <kleidione@gmail.com>
+Date: Tue, 10 Nov 2026 10:15:52 -0300
+Subject: [PATCH 8/9] CameraProviderManager: Propagate HAL failures in torch
+ strength control path
+
+Problem:
+
+When the camera app is open, enabling the flashlight through the Quick
+Settings tile can leave the tile stuck in the enabled state, even though
+the torch is not actually active.
+
+Root Cause:
+
+On devices implementing supportsTorchStrengthControlExt(),
+CameraProviderManager::turnOnTorchWithStrengthLevel() calls
+deviceInfo->setTorchMode() but ignores its return value.
+
+When the camera is in use, the HAL rejects the operation with
+"Torch not available" (CAMERA_IN_USE). However, the code still writes to
+sysfs through setTorchStrengthLevelExt() and incorrectly returns OK.
+
+This results in:
+- CameraService reporting a false success:
+  "Torch strength for camera id 3 changed to 100".
+- settings secure flashlight_enabled being set to 1.
+- SystemUI not receiving an error to restore the Quick Settings tile
+  state.
+
+The setTorchMode() path has a similar issue, as it also writes to sysfs
+even when res != OK.
+
+Solution:
+
+- turnOnTorchWithStrengthLevel(): Check the return value of
+  deviceInfo->setTorchMode() and propagate any failure before performing
+  the sysfs write.
+- setTorchMode(): Call setTorchStrengthLevelExt() only when res == OK or
+  when disabling the torch (!enabled), ensuring the LED can always be
+  turned off even if the HAL operation fails.
+
+Signed-off-by: kleidione <kleidione@gmail.com>
+Signed-off-by: Pranav Vashi <neobuddy89@gmail.com>
+(cherry picked from commit e9c24bbc69fc4cffa03945d2218307ff2a394008)
+---
+ .../libcameraservice/common/CameraProviderManager.cpp  | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+index fcd184318c..d9191fa3d8 100644
+--- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+@@ -611,7 +611,12 @@ status_t CameraProviderManager::turnOnTorchWithStrengthLevel(const std::string &
+             return BAD_VALUE;
+         }
+ 
+-        deviceInfo->setTorchMode(torchStrength > 0);
++        status_t res = deviceInfo->setTorchMode(torchStrength > 0);
++        if (res != OK) {
++            ALOGE("%s: Failed to turn on torch for camera %s: %d",
++                    __FUNCTION__, id.c_str(), res);
++            return res;
++        }
+         setTorchStrengthLevelExt(torchStrength, true);
+         deviceInfo->mTorchStrengthLevel = torchStrength;
+         return OK;
+@@ -712,7 +717,8 @@ status_t CameraProviderManager::setTorchMode(const std::string &id, bool enabled
+     saveRef(DeviceMode::TORCH, deviceInfo->mId, halCameraProvider);
+ 
+     res = deviceInfo->setTorchMode(enabled);
+-    if (deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt()) {
++    if (deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt() &&
++            (res == OK || !enabled)) {
+         // Need to reset torch strength back to default when torch is turned off
+         int32_t defaultLevel = getTorchDefaultStrengthLevelExt();
+         setTorchStrengthLevelExt(defaultLevel, enabled);

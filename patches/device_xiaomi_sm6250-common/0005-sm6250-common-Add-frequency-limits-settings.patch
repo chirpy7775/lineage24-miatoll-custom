@@ -1,0 +1,663 @@
+From 6fd48fd39d58c893445f6775e270589a2e21f978 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 02:59:12 +0300
+Subject: [PATCH 05/16] sm6250-common: Add frequency limits settings
+
+FreqLimit adds Settings > Battery > Frequency limits: cap the max
+frequency of each CPU cluster and of the GPU, optionally re-applied
+on boot (never in safe mode).
+
+CPU limits go through msm_performance cpu_max_freq and the GPU limit
+through devfreq max_freq, so the power HAL, which rewrites
+scaling_max_freq and kgsl max_pwrlevel on hints, does not undo them.
+---
+ atoll.mk                                      |   4 +
+ freqlimit/Android.bp                          |  21 ++
+ freqlimit/AndroidManifest.xml                 |  46 ++++
+ freqlimit/res/drawable/ic_freqlimit.xml       |  12 ++
+ freqlimit/res/values-ru/strings.xml           |  26 +++
+ freqlimit/res/values/strings.xml              |  26 +++
+ freqlimit/res/xml/freqlimit.xml               |  34 +++
+ .../org/lineageos/freqlimit/BootReceiver.java |  29 +++
+ .../org/lineageos/freqlimit/FreqLimit.java    | 201 ++++++++++++++++++
+ .../freqlimit/FreqLimitActivity.java          |  23 ++
+ .../freqlimit/FreqLimitFragment.java          | 103 +++++++++
+ rootdir/etc/init.target.rc                    |   6 +
+ sepolicy/vendor/system_app.te                 |   5 +
+ 13 files changed, 536 insertions(+)
+ create mode 100755 freqlimit/Android.bp
+ create mode 100755 freqlimit/AndroidManifest.xml
+ create mode 100755 freqlimit/res/drawable/ic_freqlimit.xml
+ create mode 100755 freqlimit/res/values-ru/strings.xml
+ create mode 100755 freqlimit/res/values/strings.xml
+ create mode 100755 freqlimit/res/xml/freqlimit.xml
+ create mode 100755 freqlimit/src/org/lineageos/freqlimit/BootReceiver.java
+ create mode 100755 freqlimit/src/org/lineageos/freqlimit/FreqLimit.java
+ create mode 100755 freqlimit/src/org/lineageos/freqlimit/FreqLimitActivity.java
+ create mode 100755 freqlimit/src/org/lineageos/freqlimit/FreqLimitFragment.java
+ create mode 100644 sepolicy/vendor/system_app.te
+
+diff --git a/atoll.mk b/atoll.mk
+index 2ac6153..135f6c7 100644
+--- a/atoll.mk
++++ b/atoll.mk
+@@ -192,6 +192,10 @@ PRODUCT_PACKAGES += \
+ # Kernel
+ PRODUCT_ENABLE_UFFD_GC := true
+ 
++# Frequency limits
++PRODUCT_PACKAGES += \
++    FreqLimit
++
+ # Lineage Health
+ PRODUCT_PACKAGES += \
+     vendor.lineage.health-service.default
+diff --git a/freqlimit/Android.bp b/freqlimit/Android.bp
+new file mode 100755
+index 0000000..16e6383
+--- /dev/null
++++ b/freqlimit/Android.bp
+@@ -0,0 +1,21 @@
++//
++// SPDX-FileCopyrightText: The LineageOS Project
++// SPDX-License-Identifier: Apache-2.0
++//
++
++android_app {
++    name: "FreqLimit",
++    defaults: ["SettingsLibDefaults"],
++
++    srcs: ["src/**/*.java"],
++    resource_dirs: ["res"],
++
++    certificate: "platform",
++    platform_apis: true,
++    privileged: true,
++    system_ext_specific: true,
++
++    static_libs: [
++        "androidx.preference_preference",
++    ],
++}
+diff --git a/freqlimit/AndroidManifest.xml b/freqlimit/AndroidManifest.xml
+new file mode 100755
+index 0000000..55c83a0
+--- /dev/null
++++ b/freqlimit/AndroidManifest.xml
+@@ -0,0 +1,46 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++     SPDX-FileCopyrightText: The LineageOS Project
++     SPDX-License-Identifier: Apache-2.0
++-->
++<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++    package="org.lineageos.freqlimit"
++    android:sharedUserId="android.uid.system">
++
++    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++
++    <application
++        android:label="@string/freqlimit_title"
++        android:icon="@drawable/ic_freqlimit"
++        android:theme="@style/Theme.SubSettingsBase.Expressive">
++
++        <activity
++            android:name=".FreqLimitActivity"
++            android:exported="true"
++            android:label="@string/freqlimit_title">
++            <intent-filter>
++                <action android:name="com.android.settings.action.IA_SETTINGS" />
++            </intent-filter>
++            <meta-data
++                android:name="com.android.settings.category"
++                android:value="com.android.settings.category.ia.battery" />
++            <meta-data
++                android:name="com.android.settings.title"
++                android:resource="@string/freqlimit_title" />
++            <meta-data
++                android:name="com.android.settings.summary"
++                android:resource="@string/freqlimit_summary" />
++            <meta-data
++                android:name="com.android.settings.icon"
++                android:resource="@drawable/ic_freqlimit" />
++        </activity>
++
++        <receiver
++            android:name=".BootReceiver"
++            android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++            </intent-filter>
++        </receiver>
++    </application>
++</manifest>
+diff --git a/freqlimit/res/drawable/ic_freqlimit.xml b/freqlimit/res/drawable/ic_freqlimit.xml
+new file mode 100755
+index 0000000..816df65
+--- /dev/null
++++ b/freqlimit/res/drawable/ic_freqlimit.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Material "speed" icon (Apache-2.0) -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?android:attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M20.38,8.57l-1.23,1.85a8,8 0,0 1,-0.22 7.58H5.07A8,8 0,0 1,15.58 6.85l1.85,-1.23A10,10 0,0 0,3.35 19a2,2 0,0 0,1.72 1h13.85a2,2 0,0 0,1.74 -1a10,10 0,0 0,-0.27 -10.44zM10.59,15.41a2,2 0,0 0,2.83 0l5.66,-8.49 -8.49,5.66a2,2 0,0 0,0 2.83z" />
++</vector>
+diff --git a/freqlimit/res/values-ru/strings.xml b/freqlimit/res/values-ru/strings.xml
+new file mode 100755
+index 0000000..cdd9c45
+--- /dev/null
++++ b/freqlimit/res/values-ru/strings.xml
+@@ -0,0 +1,26 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++     SPDX-FileCopyrightText: The LineageOS Project
++     SPDX-License-Identifier: Apache-2.0
++-->
++<resources>
++    <string name="freqlimit_title">Ограничение частот</string>
++    <string name="freqlimit_summary">Максимальные частоты процессора и графики</string>
++
++    <string name="category_limits">Максимальная частота</string>
++    <string name="little_title">Малые ядра (CPU <xliff:g id="cpus" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$s</xliff:g>)</string>
++    <string name="big_title">Большие ядра (CPU <xliff:g id="cpus" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$s</xliff:g>)</string>
++    <string name="cluster_title">Ядра (CPU <xliff:g id="cpus" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$s</xliff:g>)</string>
++    <string name="gpu_title">Графика (GPU)</string>
++    <string name="freq_mhz"><xliff:g id="mhz" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$d</xliff:g> МГц</string>
++    <string name="freq_mhz_stock"><xliff:g id="mhz" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$d</xliff:g> МГц (заводская)</string>
++
++    <string name="category_boot">Запуск</string>
++    <string name="apply_on_boot_title">Применять при загрузке</string>
++    <string name="apply_on_boot_summary_on">Ограничения применяются после каждой перезагрузки, кроме безопасного режима</string>
++    <string name="apply_on_boot_summary_off">После перезагрузки вернутся заводские частоты</string>
++    <string name="reset_title">Сбросить к заводским</string>
++    <string name="reset_summary">Снять все ограничения частот</string>
++
++    <string name="apply_failed">Не удалось применить ограничение</string>
++</resources>
+diff --git a/freqlimit/res/values/strings.xml b/freqlimit/res/values/strings.xml
+new file mode 100755
+index 0000000..4b83a36
+--- /dev/null
++++ b/freqlimit/res/values/strings.xml
+@@ -0,0 +1,26 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++     SPDX-FileCopyrightText: The LineageOS Project
++     SPDX-License-Identifier: Apache-2.0
++-->
++<resources>
++    <string name="freqlimit_title">Frequency limits</string>
++    <string name="freqlimit_summary">Cap maximum CPU and GPU frequencies</string>
++
++    <string name="category_limits">Maximum frequency</string>
++    <string name="little_title">Little cores (CPU <xliff:g id="cpus" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$s</xliff:g>)</string>
++    <string name="big_title">Big cores (CPU <xliff:g id="cpus" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$s</xliff:g>)</string>
++    <string name="cluster_title">Cores (CPU <xliff:g id="cpus" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$s</xliff:g>)</string>
++    <string name="gpu_title">Graphics (GPU)</string>
++    <string name="freq_mhz"><xliff:g id="mhz" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$d</xliff:g> MHz</string>
++    <string name="freq_mhz_stock"><xliff:g id="mhz" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$d</xliff:g> MHz (stock)</string>
++
++    <string name="category_boot">Startup</string>
++    <string name="apply_on_boot_title">Apply on boot</string>
++    <string name="apply_on_boot_summary_on">Limits are applied after every reboot, except in safe mode</string>
++    <string name="apply_on_boot_summary_off">Stock frequencies return after a reboot</string>
++    <string name="reset_title">Reset to stock</string>
++    <string name="reset_summary">Remove all frequency limits</string>
++
++    <string name="apply_failed">Couldn’t apply the limit</string>
++</resources>
+diff --git a/freqlimit/res/xml/freqlimit.xml b/freqlimit/res/xml/freqlimit.xml
+new file mode 100755
+index 0000000..598357c
+--- /dev/null
++++ b/freqlimit/res/xml/freqlimit.xml
+@@ -0,0 +1,34 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++     SPDX-FileCopyrightText: The LineageOS Project
++     SPDX-License-Identifier: Apache-2.0
++-->
++<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    android:title="@string/freqlimit_title">
++
++    <PreferenceCategory
++        android:key="limits"
++        android:title="@string/category_limits"
++        app:iconSpaceReserved="false" />
++
++    <PreferenceCategory
++        android:key="boot"
++        android:title="@string/category_boot"
++        app:iconSpaceReserved="false">
++
++        <SwitchPreferenceCompat
++            android:key="apply_on_boot"
++            android:defaultValue="false"
++            android:title="@string/apply_on_boot_title"
++            android:summaryOn="@string/apply_on_boot_summary_on"
++            android:summaryOff="@string/apply_on_boot_summary_off"
++            app:iconSpaceReserved="false" />
++
++        <Preference
++            android:key="reset"
++            android:title="@string/reset_title"
++            android:summary="@string/reset_summary"
++            app:iconSpaceReserved="false" />
++    </PreferenceCategory>
++</PreferenceScreen>
+diff --git a/freqlimit/src/org/lineageos/freqlimit/BootReceiver.java b/freqlimit/src/org/lineageos/freqlimit/BootReceiver.java
+new file mode 100755
+index 0000000..eb72c2c
+--- /dev/null
++++ b/freqlimit/src/org/lineageos/freqlimit/BootReceiver.java
+@@ -0,0 +1,29 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.freqlimit;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.util.Log;
++
++public class BootReceiver extends BroadcastReceiver {
++    private static final String TAG = "FreqLimit";
++
++    @Override
++    public void onReceive(Context context, Intent intent) {
++        if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
++
++        if (context.getPackageManager().isSafeMode()) {
++            Log.i(TAG, "Safe mode: not applying frequency limits");
++            return;
++        }
++        if (!FreqLimit.prefs(context).getBoolean(FreqLimit.KEY_APPLY_ON_BOOT, false)) {
++            return;
++        }
++        FreqLimit.applySaved(context);
++    }
++}
+diff --git a/freqlimit/src/org/lineageos/freqlimit/FreqLimit.java b/freqlimit/src/org/lineageos/freqlimit/FreqLimit.java
+new file mode 100755
+index 0000000..fea7ded
+--- /dev/null
++++ b/freqlimit/src/org/lineageos/freqlimit/FreqLimit.java
+@@ -0,0 +1,201 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.freqlimit;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.util.Log;
++
++import androidx.preference.PreferenceManager;
++
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++
++/**
++ * Max frequency limits for the CPU clusters and the GPU.
++ *
++ * CPU: msm_performance cpu_max_freq ("cpu:kHz ..."). It is applied through a
++ * cpufreq CPUFREQ_ADJUST notifier on top of scaling_max_freq, which the power
++ * HAL (libperfmgr) rewrites on every hint.
++ * GPU: devfreq max_freq (Hz). The power HAL drives kgsl max_pwrlevel instead,
++ * and thermal throttling is merged by devfreq, so neither overrides it.
++ */
++final class FreqLimit {
++    private static final String TAG = "FreqLimit";
++
++    static final String KEY_APPLY_ON_BOOT = "apply_on_boot";
++
++    private static final String CPUFREQ = "/sys/devices/system/cpu/cpufreq";
++    private static final String CPU_LIMIT = "/sys/module/msm_performance/parameters/cpu_max_freq";
++    private static final String GPU_DEVFREQ = "/sys/class/kgsl/kgsl-3d0/devfreq";
++
++    /** One frequency domain: a CPU cluster or the GPU. Frequencies are in kHz. */
++    static final class Domain {
++        final String key;
++        final int[] cpus;        // empty for GPU
++        final long[] freqs;      // ascending, kHz
++        final long stockMax;     // kHz
++
++        Domain(String key, int[] cpus, long[] freqs, long stockMax) {
++            this.key = key;
++            this.cpus = cpus;
++            this.freqs = freqs;
++            this.stockMax = stockMax;
++        }
++
++        boolean isGpu() {
++            return cpus.length == 0;
++        }
++
++        String cpuRange() {
++            if (cpus.length == 0) return "";
++            return cpus.length == 1 ? String.valueOf(cpus[0])
++                    : cpus[0] + "–" + cpus[cpus.length - 1];
++        }
++    }
++
++    private FreqLimit() {}
++
++    /** little cluster, big cluster, gpu (those that exist). */
++    static List<Domain> domains() {
++        List<Domain> out = new ArrayList<>();
++        File[] policies = new File(CPUFREQ).listFiles((d, n) -> n.startsWith("policy"));
++        if (policies != null && new File(CPU_LIMIT).exists()) {
++            Arrays.sort(policies, (a, b) -> Integer.compare(
++                    Integer.parseInt(a.getName().substring(6)),
++                    Integer.parseInt(b.getName().substring(6))));
++            for (int i = 0; i < policies.length; i++) {
++                String p = policies[i].getPath();
++                long[] freqs = parseLongs(read(p + "/scaling_available_frequencies"));
++                long max = parseLong(read(p + "/cpuinfo_max_freq"), 0);
++                int[] cpus = parseInts(read(p + "/related_cpus"));
++                if (freqs.length == 0 || max == 0 || cpus.length == 0) continue;
++                String key = i == 0 ? "little" : (i == policies.length - 1 ? "big" : "mid" + i);
++                out.add(new Domain(key, cpus, freqs, max));
++            }
++        }
++        long[] gpuHz = parseLongs(read(GPU_DEVFREQ + "/available_frequencies"));
++        if (gpuHz.length > 0) {
++            long[] khz = new long[gpuHz.length];
++            for (int i = 0; i < gpuHz.length; i++) khz[i] = gpuHz[i] / 1000;
++            out.add(new Domain("gpu", new int[0], khz, khz[khz.length - 1]));
++        }
++        return out;
++    }
++
++    /** Current effective limit in kHz. */
++    static long current(Domain d) {
++        if (d.isGpu()) {
++            return Math.min(parseLong(read(GPU_DEVFREQ + "/max_freq"), 0) / 1000, d.stockMax);
++        }
++        // "0:4294967295 1:4294967295 ..." (UINT_MAX = no limit)
++        String s = read(CPU_LIMIT);
++        if (s != null) {
++            for (String pair : s.trim().split("\\s+")) {
++                String[] kv = pair.split(":");
++                if (kv.length == 2 && Integer.parseInt(kv[0]) == d.cpus[0]) {
++                    return Math.min(parseLong(kv[1], d.stockMax), d.stockMax);
++                }
++            }
++        }
++        return d.stockMax;
++    }
++
++    /** Apply a limit in kHz. */
++    static boolean set(Domain d, long khz) {
++        if (d.isGpu()) {
++            return write(GPU_DEVFREQ + "/max_freq", String.valueOf(khz * 1000));
++        }
++        StringBuilder sb = new StringBuilder();
++        for (int cpu : d.cpus) {
++            if (sb.length() > 0) sb.append(' ');
++            sb.append(cpu).append(':').append(khz);
++        }
++        return write(CPU_LIMIT, sb.toString());
++    }
++
++    static SharedPreferences prefs(Context context) {
++        return PreferenceManager.getDefaultSharedPreferences(context);
++    }
++
++    static void save(Context context, Domain d, long khz) {
++        prefs(context).edit().putLong(d.key, khz).apply();
++    }
++
++    /** Remember the limits that are in effect now (used when "apply on boot" gets enabled). */
++    static void saveCurrent(Context context) {
++        SharedPreferences.Editor e = prefs(context).edit();
++        for (Domain d : domains()) e.putLong(d.key, current(d));
++        e.apply();
++    }
++
++    static void applySaved(Context context) {
++        SharedPreferences p = prefs(context);
++        for (Domain d : domains()) {
++            if (!p.contains(d.key)) continue;
++            long khz = p.getLong(d.key, d.stockMax);
++            if (khz < d.stockMax && !set(d, khz)) {
++                Log.e(TAG, "Failed to apply " + d.key + "=" + khz);
++            } else {
++                Log.i(TAG, "Applied " + d.key + "=" + khz);
++            }
++        }
++    }
++
++    static void resetAll(Context context) {
++        SharedPreferences.Editor e = prefs(context).edit();
++        for (Domain d : domains()) {
++            set(d, d.stockMax);
++            e.remove(d.key);
++        }
++        e.apply();
++    }
++
++    private static String read(String path) {
++        try {
++            return new String(Files.readAllBytes(new File(path).toPath()),
++                    StandardCharsets.UTF_8).trim();
++        } catch (IOException | SecurityException e) {
++            Log.w(TAG, "Failed to read " + path + ": " + e);
++            return null;
++        }
++    }
++
++    private static boolean write(String path, String value) {
++        try (FileOutputStream out = new FileOutputStream(path)) {
++            out.write(value.getBytes(StandardCharsets.UTF_8));
++            return true;
++        } catch (IOException | SecurityException e) {
++            Log.e(TAG, "Failed to write " + value + " to " + path + ": " + e);
++            return false;
++        }
++    }
++
++    private static long parseLong(String s, long def) {
++        try {
++            return s == null ? def : Long.parseLong(s.trim());
++        } catch (NumberFormatException e) {
++            return def;
++        }
++    }
++
++    private static long[] parseLongs(String s) {
++        if (s == null || s.isEmpty()) return new long[0];
++        return Arrays.stream(s.trim().split("\\s+")).mapToLong(x -> parseLong(x, -1))
++                .filter(x -> x > 0).sorted().distinct().toArray();
++    }
++
++    private static int[] parseInts(String s) {
++        if (s == null || s.isEmpty()) return new int[0];
++        return Arrays.stream(s.trim().split("\\s+")).mapToInt(Integer::parseInt).sorted().toArray();
++    }
++}
+diff --git a/freqlimit/src/org/lineageos/freqlimit/FreqLimitActivity.java b/freqlimit/src/org/lineageos/freqlimit/FreqLimitActivity.java
+new file mode 100755
+index 0000000..2fe5242
+--- /dev/null
++++ b/freqlimit/src/org/lineageos/freqlimit/FreqLimitActivity.java
+@@ -0,0 +1,23 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.freqlimit;
++
++import android.os.Bundle;
++
++import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity;
++
++public class FreqLimitActivity extends CollapsingToolbarBaseActivity {
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        if (savedInstanceState == null) {
++            getSupportFragmentManager().beginTransaction()
++                    .replace(com.android.settingslib.collapsingtoolbar.R.id.content_frame,
++                            new FreqLimitFragment())
++                    .commit();
++        }
++    }
++}
+diff --git a/freqlimit/src/org/lineageos/freqlimit/FreqLimitFragment.java b/freqlimit/src/org/lineageos/freqlimit/FreqLimitFragment.java
+new file mode 100755
+index 0000000..3f33657
+--- /dev/null
++++ b/freqlimit/src/org/lineageos/freqlimit/FreqLimitFragment.java
+@@ -0,0 +1,103 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.freqlimit;
++
++import android.os.Bundle;
++import android.widget.Toast;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++import androidx.preference.PreferenceCategory;
++import androidx.preference.PreferenceFragmentCompat;
++import androidx.preference.SwitchPreferenceCompat;
++
++import java.util.List;
++
++public class FreqLimitFragment extends PreferenceFragmentCompat {
++    private List<FreqLimit.Domain> mDomains;
++
++    @Override
++    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
++        setPreferencesFromResource(R.xml.freqlimit, rootKey);
++        mDomains = FreqLimit.domains();
++
++        PreferenceCategory limits = findPreference("limits");
++        for (FreqLimit.Domain d : mDomains) {
++            ListPreference lp = new ListPreference(requireContext());
++            lp.setKey(d.key);
++            lp.setPersistent(false);
++            lp.setIconSpaceReserved(false);
++            String title = d.isGpu() ? getString(R.string.gpu_title)
++                    : "little".equals(d.key) ? getString(R.string.little_title, d.cpuRange())
++                    : "big".equals(d.key) ? getString(R.string.big_title, d.cpuRange())
++                    : getString(R.string.cluster_title, d.cpuRange());
++            lp.setTitle(title);
++            lp.setDialogTitle(title);
++
++            CharSequence[] entries = new CharSequence[d.freqs.length];
++            CharSequence[] values = new CharSequence[d.freqs.length];
++            for (int i = 0; i < d.freqs.length; i++) {
++                // highest first
++                long f = d.freqs[d.freqs.length - 1 - i];
++                entries[i] = label(d, f);
++                values[i] = String.valueOf(f);
++            }
++            lp.setEntries(entries);
++            lp.setEntryValues(values);
++
++            lp.setOnPreferenceChangeListener((pref, newValue) -> {
++                long khz = Long.parseLong((String) newValue);
++                if (!FreqLimit.set(d, khz)) {
++                    Toast.makeText(requireContext(), R.string.apply_failed, Toast.LENGTH_SHORT)
++                            .show();
++                    return false;
++                }
++                FreqLimit.save(requireContext(), d, khz);
++                refresh();
++                return false; // value/summary are refreshed from sysfs
++            });
++            limits.addPreference(lp);
++        }
++
++        SwitchPreferenceCompat applyOnBoot = findPreference(FreqLimit.KEY_APPLY_ON_BOOT);
++        applyOnBoot.setOnPreferenceChangeListener((pref, newValue) -> {
++            if ((Boolean) newValue) FreqLimit.saveCurrent(requireContext());
++            return true;
++        });
++
++        Preference reset = findPreference("reset");
++        reset.setOnPreferenceClickListener(pref -> {
++            FreqLimit.resetAll(requireContext());
++            refresh();
++            return true;
++        });
++
++        refresh();
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        refresh();
++    }
++
++    private void refresh() {
++        if (mDomains == null) return;
++        for (FreqLimit.Domain d : mDomains) {
++            ListPreference lp = findPreference(d.key);
++            if (lp == null) continue;
++            long cur = FreqLimit.current(d);
++            lp.setValue(String.valueOf(cur));
++            lp.setSummary(label(d, cur));
++        }
++    }
++
++    private String label(FreqLimit.Domain d, long khz) {
++        int mhz = (int) (khz / 1000);
++        return khz >= d.stockMax ? getString(R.string.freq_mhz_stock, mhz)
++                : getString(R.string.freq_mhz, mhz);
++    }
++}
+diff --git a/rootdir/etc/init.target.rc b/rootdir/etc/init.target.rc
+index f5ede81..5929353 100644
+--- a/rootdir/etc/init.target.rc
++++ b/rootdir/etc/init.target.rc
+@@ -72,6 +72,12 @@ on post-fs-data
+     mkdir /data/vendor/mac_addr 0771 system system
+ 
+ on boot
++    # Frequency limits (FreqLimit)
++    chown system system /sys/module/msm_performance/parameters/cpu_max_freq
++    chmod 0664 /sys/module/msm_performance/parameters/cpu_max_freq
++    chown system system /sys/class/kgsl/kgsl-3d0/devfreq/max_freq
++    chmod 0664 /sys/class/kgsl/kgsl-3d0/devfreq/max_freq
++
+     chown system system /sys/class/drm/card0-DSI-1/disp_param
+     chmod 0664 /sys/class/drm/card0-DSI-1/disp_param
+     chown system system /sys/class/drm/card0-DSI-1/mipi_reg
+diff --git a/sepolicy/vendor/system_app.te b/sepolicy/vendor/system_app.te
+new file mode 100644
+index 0000000..861dfd4
+--- /dev/null
++++ b/sepolicy/vendor/system_app.te
+@@ -0,0 +1,5 @@
++# Frequency limits (FreqLimit)
++allow system_app vendor_sysfs_msm_perf:dir search;
++allow system_app vendor_sysfs_msm_perf:file rw_file_perms;
++r_dir_file(system_app, vendor_sysfs_kgsl)
++allow system_app vendor_sysfs_kgsl:file rw_file_perms;

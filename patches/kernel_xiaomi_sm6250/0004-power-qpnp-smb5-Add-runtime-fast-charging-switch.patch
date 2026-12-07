@@ -1,0 +1,109 @@
+From 779f035ad37a787e01109089d75ec4f2d289f2a4 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 14:34:26 +0300
+Subject: [PATCH 04/11] power: qpnp-smb5: Add runtime fast charging switch
+
+/sys/module/qpnp_smb5/parameters/fast_charge (default 1). Writing 0
+disables QC/HVDCP detection and USB PD for new attaches and re-attaches
+a charger that currently has a fast (HVDCP/PD) contract, so charging
+falls back to 5 V right away. Writing 1 restores both and re-attaches a
+plain DCP so it can negotiate again. Meant for the Lineage health HAL
+fast charge interface.
+---
+ drivers/power/supply/qcom/qpnp-smb5.c | 76 +++++++++++++++++++++++++++
+ 1 file changed, 76 insertions(+)
+
+diff --git a/drivers/power/supply/qcom/qpnp-smb5.c b/drivers/power/supply/qcom/qpnp-smb5.c
+index 2377bbcdf7cd..39adcb0ce944 100644
+--- a/drivers/power/supply/qcom/qpnp-smb5.c
++++ b/drivers/power/supply/qcom/qpnp-smb5.c
+@@ -262,6 +262,80 @@ module_param_named(
+ 	pd_disabled, __pd_disabled, int, 0600
+ );
+ 
++/*
++ * Fast charging on/off at runtime (Lineage health HAL "fast charge" node).
++ * 0: no USB PD and no QC/HVDCP negotiation, i.e. 5 V only. A connected
++ * charger is re-attached so the change applies right away.
++ */
++static struct smb_charger *__fast_charge_chg;
++static bool __fast_charge = true;
++static bool __fast_charge_dt_hvdcp_disable;
++
++static void smb5_fast_charge_reattach(struct smb_charger *chg)
++{
++	u8 ctrl;
++	int rc;
++
++	rc = smblib_read(chg, TYPE_C_MODE_CFG_REG, &ctrl);
++	if (rc < 0)
++		return;
++	rc = smblib_masked_write(chg, TYPE_C_MODE_CFG_REG,
++			TYPEC_POWER_ROLE_CMD_MASK, TYPEC_DISABLE_CMD_BIT);
++	if (rc < 0)
++		return;
++	msleep(300);
++	smblib_masked_write(chg, TYPE_C_MODE_CFG_REG, TYPEC_POWER_ROLE_CMD_MASK,
++			ctrl & TYPEC_POWER_ROLE_CMD_MASK);
++}
++
++static int fast_charge_set(const char *val, const struct kernel_param *kp)
++{
++	struct smb_charger *chg = __fast_charge_chg;
++	bool enable, fast_now;
++	int rc;
++
++	rc = kstrtobool(val, &enable);
++	if (rc)
++		return rc;
++	if (!chg)
++		return -ENODEV;
++	if (enable == __fast_charge)
++		return 0;
++	__fast_charge = enable;
++
++	if (enable) {
++		chg->hvdcp_disable = __fast_charge_dt_hvdcp_disable;
++		__pd_disabled = 0;
++		smblib_hvdcp_detect_enable(chg, true);
++	} else {
++		smblib_hvdcp_detect_enable(chg, false);
++		chg->hvdcp_disable = true;
++		__pd_disabled = 1;
++	}
++
++	fast_now = chg->pd_active ||
++		chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
++		chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP_3;
++	/* drop a fast contract now, or let a 5 V charger renegotiate */
++	if ((!enable && fast_now) ||
++	    (enable && chg->real_charger_type == POWER_SUPPLY_TYPE_USB_DCP))
++		smb5_fast_charge_reattach(chg);
++
++	pr_info("smb5: fast charging %s\n", enable ? "enabled" : "disabled");
++	return 0;
++}
++
++static int fast_charge_get(char *buf, const struct kernel_param *kp)
++{
++	return scnprintf(buf, PAGE_SIZE, "%d\n", __fast_charge);
++}
++
++static const struct kernel_param_ops fast_charge_ops = {
++	.set = fast_charge_set,
++	.get = fast_charge_get,
++};
++module_param_cb(fast_charge, &fast_charge_ops, NULL, 0644);
++
+ static int __weak_chg_icl_ua = 500000;
+ module_param_named(
+ 	weak_chg_icl_ua, __weak_chg_icl_ua, int, 0600
+@@ -4144,6 +4218,8 @@ static int smb5_probe(struct platform_device *pdev)
+ 	chg->dev = &pdev->dev;
+ 	chg->debug_mask = &__debug_mask;
+ 	chg->pd_disabled = &__pd_disabled;
++	__fast_charge_dt_hvdcp_disable = chg->hvdcp_disable;
++	__fast_charge_chg = chg;
+ 	chg->weak_chg_icl_ua = &__weak_chg_icl_ua;
+ 	chg->mode = PARALLEL_MASTER;
+ 	chg->irq_info = smb5_irqs;

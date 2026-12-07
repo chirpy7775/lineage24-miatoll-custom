@@ -1,0 +1,71 @@
+From 5317de1cf6b0d140823ab4d4ad314fc369c19237 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 12:38:14 +0300
+Subject: [PATCH 2/7] Settings: duress: Build without GrapheneOS-only helpers
+
+Replace Bundle#getBoolean2()/getNumber() and
+ExtSettingControllerHelper, which only exist in GrapheneOS, with
+standard APIs. The duress password entry stays owner-only.
+
+Change-Id: I51db68867cab6671e2ef18aaa8a1d02526bcc0c9
+---
+ .../safetycenter/ui/DuressPasswordPrefController.java       | 6 ++++--
+ .../settings/security/DuressPasswordMainActivity.java       | 2 +-
+ .../settings/security/DuressPasswordSetupActivity.java      | 2 +-
+ 3 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/com/android/settings/safetycenter/ui/DuressPasswordPrefController.java b/src/com/android/settings/safetycenter/ui/DuressPasswordPrefController.java
+index 0cf4d9604c5..1097e9dba6e 100644
+--- a/src/com/android/settings/safetycenter/ui/DuressPasswordPrefController.java
++++ b/src/com/android/settings/safetycenter/ui/DuressPasswordPrefController.java
+@@ -2,12 +2,12 @@ package com.android.settings.safetycenter.ui;
+ 
+ import android.content.Context;
+ import android.content.Intent;
++import android.os.UserManager;
+ import android.text.TextUtils;
+ 
+ import androidx.preference.Preference;
+ 
+ import com.android.settings.core.BasePreferenceController;
+-import com.android.settings.ext.ExtSettingControllerHelper;
+ import com.android.settings.security.DuressPasswordMainActivity;
+ 
+ public class DuressPasswordPrefController extends BasePreferenceController {
+@@ -18,7 +18,9 @@ public class DuressPasswordPrefController extends BasePreferenceController {
+ 
+     @Override
+     public int getAvailabilityStatus() {
+-        return ExtSettingControllerHelper.getGlobalSettingAvailability(mContext);
++        // Device-wide setting: only the owner (system user) can manage it.
++        UserManager um = mContext.getSystemService(UserManager.class);
++        return um != null && um.isSystemUser() ? AVAILABLE : DISABLED_FOR_USER;
+     }
+ 
+     @Override
+diff --git a/src/com/android/settings/security/DuressPasswordMainActivity.java b/src/com/android/settings/security/DuressPasswordMainActivity.java
+index 5fea4c22cdf..f7f1f4ed6d8 100644
+--- a/src/com/android/settings/security/DuressPasswordMainActivity.java
++++ b/src/com/android/settings/security/DuressPasswordMainActivity.java
+@@ -47,7 +47,7 @@ public class DuressPasswordMainActivity extends DuressPasswordActivity implement
+ 
+         if (savedInstanceState != null) {
+             userCredential = savedInstanceState.getParcelable(KEY_USER_CREDENTIAL, LockscreenCredential.class);
+-            askedForUserCredentials = requireNonNull(savedInstanceState.getBoolean2(KEY_HAS_ASKED_FOR_USER_CREDENTIALS));
++            askedForUserCredentials = savedInstanceState.getBoolean(KEY_HAS_ASKED_FOR_USER_CREDENTIALS);
+         }
+     }
+ 
+diff --git a/src/com/android/settings/security/DuressPasswordSetupActivity.java b/src/com/android/settings/security/DuressPasswordSetupActivity.java
+index bbdfe05e000..0294486759e 100644
+--- a/src/com/android/settings/security/DuressPasswordSetupActivity.java
++++ b/src/com/android/settings/security/DuressPasswordSetupActivity.java
+@@ -70,7 +70,7 @@ public class DuressPasswordSetupActivity extends DuressPasswordActivity
+         setContentView(R.layout.duress_password_setup);
+ 
+         GlifLayout layout = requireViewById(R.id.glif_layout);
+-        int headerText = getIntent().getExtras().getNumber(EXTRA_TITLE_TEXT);
++        int headerText = getIntent().getIntExtra(EXTRA_TITLE_TEXT, 0);
+         isUpdate = headerText == R.string.duress_pwd_action_update;
+         layout.setHeaderText(headerText);
+         adjustDescriptionStyle(layout);

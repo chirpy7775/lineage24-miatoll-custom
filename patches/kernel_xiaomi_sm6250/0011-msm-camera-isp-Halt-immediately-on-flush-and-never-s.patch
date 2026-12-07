@@ -1,0 +1,178 @@
+From 9489740a7c83a56c81dbdc8fc427ca8a816c489d Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Mon, 7 Dec 2026 16:11:35 +0300
+Subject: [PATCH 11/11] msm: camera: isp: Halt immediately on flush and never
+ stall on halt ack
+
+Aborting a long exposure capture (night/astro, frames of up to ~31 s on
+the main sensor) flushes the ISP context. The flush halted the CSID
+paths at the frame boundary and polled 100 ms per CSID for the halt,
+then once more after the immediate halt fallback. During an exposure
+the sensor sends no data, so neither halt is acknowledged and the flush
+took ~300 ms, after which CamX gives up on the pending submit
+("Submit request failed with error 9") and the camera device goes into
+the error state.
+
+Halt immediately on flush (everything in flight is being discarded and
+the paths are reset right after), poll only briefly after an immediate
+halt, and do not report an unacknowledged halt as a failure since the
+following path/global reset brings the path down anyway. The flush now
+completes in a few milliseconds.
+---
+ .../msm/camera/cam_isp/cam_isp_context.c      |  8 +-
+ .../cam_isp/isp_hw_mgr/cam_ife_hw_mgr.c       |  7 --
+ .../isp_hw/ife_csid_hw/cam_ife_csid_core.c    | 80 ++++++++++++-------
+ 3 files changed, 56 insertions(+), 39 deletions(-)
+
+diff --git a/drivers/media/platform/msm/camera/cam_isp/cam_isp_context.c b/drivers/media/platform/msm/camera/cam_isp/cam_isp_context.c
+index fcc781a737e3..e8acc01287c8 100644
+--- a/drivers/media/platform/msm/camera/cam_isp/cam_isp_context.c
++++ b/drivers/media/platform/msm/camera/cam_isp/cam_isp_context.c
+@@ -2479,7 +2479,13 @@ static int __cam_isp_ctx_flush_req_in_top_state(
+ 		/* Stop hw first before active list flush */
+ 		CAM_DBG(CAM_ISP, "ctx id:%d try to stop hw", ctx->ctx_id);
+ 		stop_args.ctxt_to_hw_map = ctx_isp->hw_ctx;
+-		stop_isp.hw_stop_cmd = CAM_ISP_HW_STOP_AT_FRAME_BOUNDARY;
++		/*
++		 * Everything in flight is being flushed and the hw is reset right
++		 * after this, so do not wait for the frame boundary: with long
++		 * exposures (night/astro, up to ~31 s) that wait cannot finish and
++		 * stalls the flush past the HAL's flush timeout.
++		 */
++		stop_isp.hw_stop_cmd = CAM_ISP_HW_STOP_IMMEDIATELY;
+ 		stop_isp.stop_only = true;
+ 		stop_args.args = (void *)&stop_isp;
+ 		ctx->hw_mgr_intf->hw_stop(ctx->hw_mgr_intf->hw_mgr_priv,
+diff --git a/drivers/media/platform/msm/camera/cam_isp/isp_hw_mgr/cam_ife_hw_mgr.c b/drivers/media/platform/msm/camera/cam_isp/isp_hw_mgr/cam_ife_hw_mgr.c
+index 0e9c34e52976..dd7a6994e53e 100644
+--- a/drivers/media/platform/msm/camera/cam_isp/isp_hw_mgr/cam_ife_hw_mgr.c
++++ b/drivers/media/platform/msm/camera/cam_isp/isp_hw_mgr/cam_ife_hw_mgr.c
+@@ -2769,13 +2769,6 @@ static int cam_ife_mgr_stop_hw(void *hw_mgr_priv, void *stop_hw_args)
+ 	CAM_DBG(CAM_ISP, " Enter...ctx id:%d", ctx->ctx_index);
+ 	stop_isp = (struct cam_isp_stop_args    *)stop_args->args;
+ 
+-	if ((stop_isp->hw_stop_cmd == CAM_ISP_HW_STOP_IMMEDIATELY) &&
+-		(stop_isp->stop_only)) {
+-		CAM_ERR(CAM_ISP, "Invalid params hw_stop_cmd:%d stop_only:%d",
+-			stop_isp->hw_stop_cmd, stop_isp->stop_only);
+-		return -EPERM;
+-	}
+-
+ 	/* Set the csid halt command */
+ 	if (stop_isp->hw_stop_cmd == CAM_ISP_HW_STOP_AT_FRAME_BOUNDARY)
+ 		csid_halt_type = CAM_CSID_HALT_AT_FRAME_BOUNDARY;
+diff --git a/drivers/media/platform/msm/camera/cam_isp/isp_hw_mgr/isp_hw/ife_csid_hw/cam_ife_csid_core.c b/drivers/media/platform/msm/camera/cam_isp/isp_hw_mgr/isp_hw/ife_csid_hw/cam_ife_csid_core.c
+index fd10cf9545aa..f877cac8aa7a 100644
+--- a/drivers/media/platform/msm/camera/cam_isp/isp_hw_mgr/isp_hw/ife_csid_hw/cam_ife_csid_core.c
++++ b/drivers/media/platform/msm/camera/cam_isp/isp_hw_mgr/isp_hw/ife_csid_hw/cam_ife_csid_core.c
+@@ -35,6 +35,7 @@
+ /* Timeout values in usec */
+ #define CAM_IFE_CSID_TIMEOUT_SLEEP_US                  1000
+ #define CAM_IFE_CSID_TIMEOUT_ALL_US                    100000
++#define CAM_IFE_CSID_TIMEOUT_IMMEDIATE_US              10000
+ 
+ /*
+  * Constant Factors needed to change QTimer ticks to nanoseconds
+@@ -2410,7 +2411,8 @@ static int cam_ife_csid_disable_rdi_path(
+ 
+ static int cam_ife_csid_poll_stop_status(
+ 	struct cam_ife_csid_hw          *csid_hw,
+-	uint32_t                         res_mask)
++	uint32_t                         res_mask,
++	uint32_t                         timeout_us)
+ {
+ 	int rc = 0;
+ 	uint32_t csid_status_addr = 0, val = 0, res_id = 0;
+@@ -2441,10 +2443,9 @@ static int cam_ife_csid_poll_stop_status(
+ 
+ 		rc = readl_poll_timeout(soc_info->reg_map[0].mem_base +
+ 			csid_status_addr, val, (val & 0x1) == 0x1,
+-			CAM_IFE_CSID_TIMEOUT_SLEEP_US,
+-			CAM_IFE_CSID_TIMEOUT_ALL_US);
++			CAM_IFE_CSID_TIMEOUT_SLEEP_US, timeout_us);
+ 		if (rc < 0) {
+-			CAM_ERR(CAM_ISP, "CSID:%d res:%d halt failed rc %d",
++			CAM_DBG(CAM_ISP, "CSID:%d res:%d halt not done rc %d",
+ 				csid_hw->hw_intf->hw_idx, res_id, rc);
+ 			rc = -ETIMEDOUT;
+ 			break;
+@@ -3136,35 +3137,52 @@ static int cam_ife_csid_stop(void *hw_priv,
+ 		}
+ 	}
+ 
+-	if (res_mask)
+-		rc = cam_ife_csid_poll_stop_status(csid_hw, res_mask);
++	if (res_mask) {
++		rc = cam_ife_csid_poll_stop_status(csid_hw, res_mask,
++			(csid_stop->stop_cmd == CAM_CSID_HALT_IMMEDIATELY) ?
++			CAM_IFE_CSID_TIMEOUT_IMMEDIATE_US :
++			CAM_IFE_CSID_TIMEOUT_ALL_US);
+ 
+-	/*
+-	 * A frame boundary halt only completes once the current frame ends.
+-	 * With long exposures (night/astro capture, up to ~31 s on this
+-	 * sensor) that takes far longer than the poll timeout, the path keeps
+-	 * streaming and the session is left in an inconsistent state, which
+-	 * makes the HAL fail every following request. Fall back to an
+-	 * immediate halt so the stop (e.g. on flush) actually completes.
+-	 */
+-	if (res_mask && rc == -ETIMEDOUT &&
+-		csid_stop->stop_cmd == CAM_CSID_HALT_AT_FRAME_BOUNDARY) {
+-		CAM_WARN(CAM_ISP,
+-			"CSID:%d frame boundary halt timed out, halting immediately",
+-			csid_hw->hw_intf->hw_idx);
+-		for (i = 0; i < csid_stop->num_res; i++) {
+-			res = csid_stop->node_res[i];
+-			if (res->res_type != CAM_ISP_RESOURCE_PIX_PATH)
+-				continue;
+-			if (res->res_id == CAM_IFE_PIX_PATH_RES_IPP ||
+-				res->res_id == CAM_IFE_PIX_PATH_RES_PPP)
+-				cam_ife_csid_disable_pxl_path(csid_hw, res,
+-					CAM_CSID_HALT_IMMEDIATELY);
+-			else
+-				cam_ife_csid_disable_rdi_path(csid_hw, res,
+-					CAM_CSID_HALT_IMMEDIATELY);
++		/*
++		 * A frame boundary halt only completes once the current frame
++		 * has been read out, which with long exposures (night/astro,
++		 * up to ~31 s on this sensor) is far beyond the poll timeout.
++		 * Halt immediately instead.
++		 */
++		if (rc == -ETIMEDOUT &&
++			csid_stop->stop_cmd == CAM_CSID_HALT_AT_FRAME_BOUNDARY) {
++			CAM_WARN(CAM_ISP,
++				"CSID:%d frame boundary halt timed out, halting immediately",
++				csid_hw->hw_intf->hw_idx);
++			for (i = 0; i < csid_stop->num_res; i++) {
++				res = csid_stop->node_res[i];
++				if (res->res_type != CAM_ISP_RESOURCE_PIX_PATH)
++					continue;
++				if (res->res_id == CAM_IFE_PIX_PATH_RES_IPP ||
++					res->res_id == CAM_IFE_PIX_PATH_RES_PPP)
++					cam_ife_csid_disable_pxl_path(csid_hw,
++						res, CAM_CSID_HALT_IMMEDIATELY);
++				else
++					cam_ife_csid_disable_rdi_path(csid_hw,
++						res, CAM_CSID_HALT_IMMEDIATELY);
++			}
++			rc = cam_ife_csid_poll_stop_status(csid_hw, res_mask,
++				CAM_IFE_CSID_TIMEOUT_IMMEDIATE_US);
++		}
++
++		/*
++		 * During a long exposure the sensor sends no data, so even an
++		 * immediate halt is not acknowledged until the frame ends.
++		 * Every stop is followed by a path/global reset (flush or
++		 * deinit), which brings the path down regardless, so do not
++		 * stall the caller (the HAL times out a flush after ~300 ms).
++		 */
++		if (rc == -ETIMEDOUT) {
++			CAM_WARN(CAM_ISP,
++				"CSID:%d halt not acknowledged (long exposure?), path will be reset",
++				csid_hw->hw_intf->hw_idx);
++			rc = 0;
+ 		}
+-		rc = cam_ife_csid_poll_stop_status(csid_hw, res_mask);
+ 	}
+ 
+ 	for (i = 0; i < csid_stop->num_res; i++) {

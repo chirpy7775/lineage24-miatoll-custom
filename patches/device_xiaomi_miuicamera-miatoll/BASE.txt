@@ -1,0 +1,4 @@
+path: device/xiaomi/miuicamera-miatoll
+upstream: https://github.com/swiitchOFF-miatoll/device_xiaomi_miuicamera-miatoll
+branch: 17.0
+base: 151d7599543ff38bef30f266c139be0ef2a35dda

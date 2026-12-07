@@ -1,0 +1,60 @@
+From ee63319316ad61293b9bc36f333d4ac8d56ae6ab Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 22:30:36 +0300
+Subject: [PATCH 2/2] miuicamera-miatoll: Drop vendor library deps from system
+ libs
+
+libmpbase, libarcsoft_portrait_lighting_c and libOpenCL are vendor
+modules in another namespace; system prebuilts can't link against them
+at build time. They are resolved at runtime.
+---
+ Android.bp | 8 --------
+ 1 file changed, 8 deletions(-)
+
+diff --git a/Android.bp b/Android.bp
+index ac3b402..94ee141 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -114,7 +114,6 @@ cc_prebuilt_library_shared {
+             srcs: ["proprietary/system/lib64/libdoc_photo.so"],
+             shared_libs: [
+                 "liblog",
+-                "libOpenCL",
+                 "libjnigraphics",
+                 "libc",
+                 "libz",
+@@ -149,7 +148,6 @@ cc_prebuilt_library_shared {
+         android_arm64: {
+             srcs: ["proprietary/system/lib64/libgallery_arcsoft_dualcam_refocus.so"],
+             shared_libs: [
+-                "libmpbase",
+                 "liblog",
+                 "libc",
+                 "libm",
+@@ -169,8 +167,6 @@ cc_prebuilt_library_shared {
+         android_arm64: {
+             srcs: ["proprietary/system/lib64/libgallery_arcsoft_portrait_lighting.so"],
+             shared_libs: [
+-                "libmpbase",
+-                "libarcsoft_portrait_lighting_c",
+                 "liblog",
+                 "libc",
+                 "libm",
+@@ -218,7 +214,6 @@ cc_prebuilt_library_shared {
+         android_arm64: {
+             srcs: ["proprietary/system/lib64/libmibokeh_gallery.so"],
+             shared_libs: [
+-                "libOpenCL",
+                 "liblog",
+                 "libz",
+                 "libm",
+@@ -239,9 +234,6 @@ cc_prebuilt_library_shared {
+         android_arm64: {
+             srcs: ["proprietary/system/lib64/librefocus.so"],
+             shared_libs: [
+-                "libmpbase",
+-                "libarcsoft_dualcam_refocus",
+-                "libarcsoft_portrait_lighting",
+                 "libjnigraphics",
+                 "liblog",
+                 "libc",

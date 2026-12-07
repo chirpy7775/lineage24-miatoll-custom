@@ -1,0 +1,20 @@
+From 0429a26937eee9aff311ff77fc6354076d30c25c Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sat, 5 Dec 2026 02:59:12 +0300
+Subject: [PATCH 03/11] miatoll_defconfig: Enable CONFIG_MSM_PERFORMANCE
+
+Needed for user CPU max frequency limits (cpu_max_freq) that the
+power HAL's scaling_max_freq writes do not override.
+---
+ arch/arm64/configs/vendor/xiaomi/miatoll_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm64/configs/vendor/xiaomi/miatoll_defconfig b/arch/arm64/configs/vendor/xiaomi/miatoll_defconfig
+index 9532ccc82741..5ebdd4cabb88 100644
+--- a/arch/arm64/configs/vendor/xiaomi/miatoll_defconfig
++++ b/arch/arm64/configs/vendor/xiaomi/miatoll_defconfig
+@@ -705,3 +705,4 @@ CONFIG_CRYPTO_AES_ARM64_NEON_BLK=y
+ CONFIG_VIDEOBUF2_DMA_SG=y
+ CONFIG_USB_F_UVC=y
+ CONFIG_USB_CONFIGFS_F_UVC=y
++CONFIG_MSM_PERFORMANCE=y

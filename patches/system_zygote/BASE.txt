@@ -1,0 +1,4 @@
+path: system/zygote
+upstream: https://github.com/LineageOS/android_system_zygote
+branch: lineage-24.0
+base: 166764c54adc90f0f375da0e8a692042b28604b6

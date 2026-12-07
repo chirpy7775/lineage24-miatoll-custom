@@ -1,0 +1,25 @@
+From 64589a023f053545f6c544904a4126301c31d80b Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Fri, 4 Dec 2026 21:19:07 +0300
+Subject: [PATCH 02/16] sm6250-common: Use cortex-a55 for 2nd arch CPU variant
+
+Android 17 build/make lists cortex-a76 among ARMv8.0 cores and
+rejects it with TARGET_2ND_ARCH_VARIANT := armv8-2a. Use the
+little cluster core, matching sm6150-common on lineage-24.0.
+---
+ BoardConfigCommon.mk | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 8d63d1f..229c923 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -17,7 +17,7 @@ TARGET_2ND_ARCH := arm
+ TARGET_2ND_ARCH_VARIANT := armv8-2a
+ TARGET_2ND_CPU_ABI := armeabi-v7a
+ TARGET_2ND_CPU_ABI2 := armeabi
+-TARGET_2ND_CPU_VARIANT := cortex-a76
++TARGET_2ND_CPU_VARIANT := cortex-a55
+ 
+ # Audio
+ AUDIO_FEATURE_ENABLED_AHAL_EXT := false

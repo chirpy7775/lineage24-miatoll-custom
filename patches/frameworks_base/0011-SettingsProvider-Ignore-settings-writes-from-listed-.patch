@@ -1,0 +1,104 @@
+From 967c5f27658ca549fdbe210b02e62ae2986b2166 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Sun, 6 Dec 2026 02:04:17 +0300
+Subject: [PATCH 11/12] SettingsProvider: Ignore settings writes from listed
+ isolated apps
+
+Add config_settingsWritesIgnoredPackages: apps that are deliberately not
+granted WRITE_SECURE_SETTINGS / WRITE_SETTINGS (isolated third-party
+system apps) get their global/secure/system settings writes dropped and
+logged instead of a SecurityException that crashes them. Nothing is
+written; other callers are unaffected.
+
+Change-Id: I2280528da51d6f62154f88cc8bd90a983bcd8b70
+---
+ core/res/res/values/config.xml                |  6 +++
+ .../providers/settings/SettingsProvider.java  | 37 +++++++++++++++++--
+ 2 files changed, 40 insertions(+), 3 deletions(-)
+
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 42a324bf7633..6414da36930a 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -8082,6 +8082,12 @@
+          it back on. -->
+     <string-array name="config_networkAccessRestrictedByDefault" translatable="false" />
+     <java-symbol type="array" name="config_networkAccessRestrictedByDefault" />
++
++    <!-- Apps whose writes to global/secure settings without WRITE_SECURE_SETTINGS are
++         ignored instead of failing with a SecurityException. For isolated third-party
++         system apps that would otherwise crash. -->
++    <string-array name="config_settingsWritesIgnoredPackages" translatable="false" />
++    <java-symbol type="array" name="config_settingsWritesIgnoredPackages" />
+     <java-symbol type="bool" name="config_usbPortSecuritySupported" />
+     <bool name="config_usb_port_security_applies_to_pogo_pins">false</bool>
+     <java-symbol type="bool" name="config_usb_port_security_applies_to_pogo_pins" />
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+index 8ddd1673ea15..06474572ffd2 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+@@ -1655,7 +1655,9 @@ public class SettingsProvider extends ContentProvider {
+             boolean makeDefault, int requestingUserId, int operation, boolean forceNotify,
+             int mode, boolean overrideableByRestore) {
+         // Make sure the caller can change the settings - treated as secure.
+-        enforceHasAtLeastOnePermission(Manifest.permission.WRITE_SECURE_SETTINGS);
++        if (!enforceWriteSecureSettingsOrIgnore(name)) {
++            return false;
++        }
+ 
+         // Resolve the userId on whose behalf the call is made.
+         final int callingUserId = resolveCallingUserIdEnforcingPermissions(requestingUserId);
+@@ -1963,7 +1965,9 @@ public class SettingsProvider extends ContentProvider {
+             boolean makeDefault, @CanBeCURRENT @UserIdInt int requestingUserId, int operation,
+             boolean forceNotify, int mode, boolean overrideableByRestore) {
+         // Make sure the caller can change the settings.
+-        enforceHasAtLeastOnePermission(Manifest.permission.WRITE_SECURE_SETTINGS);
++        if (!enforceWriteSecureSettingsOrIgnore(name)) {
++            return false;
++        }
+ 
+         // Resolve the userId on whose behalf the call is made.
+         final int callingUserId = resolveCallingUserIdEnforcingPermissions(requestingUserId);
+@@ -2135,7 +2139,7 @@ public class SettingsProvider extends ContentProvider {
+             // operation is allowed for the calling package through appops.
+             if (!Settings.checkAndNoteWriteSettingsOperation(getContext(),
+                     Binder.getCallingUid(), callingPackage, getCallingAttributionTag(),
+-                    true)) {
++                    !isSettingsWritesIgnoredPackage(callingPackage))) {
+                 Slog.e(LOG_TAG, "Calling package: " + callingPackage + " is not allowed to "
+                         + "write system settings: " + name);
+                 return false;
+@@ -2642,6 +2646,33 @@ public class SettingsProvider extends ContentProvider {
+         }
+     }
+ 
++    /**
++     * Enforces WRITE_SECURE_SETTINGS. Apps in config_settingsWritesIgnoredPackages
++     * (isolated third-party system apps that are deliberately not granted it) get the
++     * write dropped instead of a SecurityException, so they keep working without it.
++     * The same applies to system settings writes without WRITE_SETTINGS.
++     */
++    private boolean enforceWriteSecureSettingsOrIgnore(String name) {
++        if (getContext().checkCallingOrSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
++                == PackageManager.PERMISSION_GRANTED) {
++            return true;
++        }
++        final String callingPackage = getCallingPackage();
++        if (isSettingsWritesIgnoredPackage(callingPackage)) {
++            Slog.w(LOG_TAG, "Ignoring write of " + name + " by " + callingPackage
++                    + ": no WRITE_SECURE_SETTINGS");
++            return false;
++        }
++        enforceHasAtLeastOnePermission(Manifest.permission.WRITE_SECURE_SETTINGS);
++        return true;
++    }
++
++    private boolean isSettingsWritesIgnoredPackage(String packageName) {
++        return packageName != null && Arrays.asList(getContext().getResources().getStringArray(
++                com.android.internal.R.array.config_settingsWritesIgnoredPackages))
++                .contains(packageName);
++    }
++
+     private void enforceHasAtLeastOnePermission(String ...permissions) {
+         for (String permission : permissions) {
+             if (getContext().checkCallingOrSelfPermission(permission)

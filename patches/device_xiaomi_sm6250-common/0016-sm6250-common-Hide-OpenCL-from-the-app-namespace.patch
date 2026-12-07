@@ -1,0 +1,33 @@
+From 0c074d329cb529cfb297fe913995471f3f2f43f3 Mon Sep 17 00:00:00 2001
+From: chirpy7775 <>
+Date: Mon, 7 Dec 2026 14:36:28 +0300
+Subject: [PATCH 16/16] sm6250-common: Hide OpenCL from the app namespace
+
+The Adreno blobs are a lisa (Adreno 642L, V@0530.57) port. Their OpenCL
+breaks apps that run TFLite through OpenCL on Adreno 618: GCam 9.x
+crashes in clCreateContext or uses a freed TfLiteDelegate after the
+OpenCL delegate fails to initialise. Without libOpenCL.so in the vendor
+public libraries such apps cannot dlopen it and fall back to OpenGL,
+while vendor code (camera HAL, MIUICamera algorithm libraries loaded
+through sphal) still links it.
+---
+ extract-files.py | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/extract-files.py b/extract-files.py
+index 8223ad4..1b225c4 100755
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -52,6 +52,12 @@ blob_fixups: blob_fixups_user_type = {
+     'vendor/etc/camera/camxoverridesettings.txt': blob_fixup()
+         .regex_replace('0x10082', '0')
+         .regex_replace('0x1F', '0x0'),
++    # The Adreno driver is a lisa (Adreno 642L) port and its OpenCL breaks
++    # apps that drive TFLite through OpenCL on Adreno 618 (GCam crashes).
++    # Hide it from the app namespace so they fall back to OpenGL; vendor
++    # code (camera HAL, MIUICamera algo libs via sphal) still links it.
++    'vendor/etc/public.libraries.txt': blob_fixup()
++        .regex_replace(r'(?m)^libOpenCL\.so\n', ''),
+     'vendor/etc/init/android.hardware.keymaster@4.0-service-qti.rc': blob_fixup()
+         .regex_replace('@4.0', '@4.1'),
+     'vendor/lib64/camera/components/com.qti.node.watermark.so': blob_fixup()

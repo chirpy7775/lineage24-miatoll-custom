@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- miatoll for LineageOS 24.0. Every repository is pinned to the revision the patches in
+     patches/ are based on (applied by setup/03-apply-patches.sh). The proprietary blobs
+     vendor/xiaomi/{miatoll,sm6250-common} are created by setup/04-extract-blobs.sh. -->
+<manifest>
+  <remote name="crdroid"    fetch="https://github.com/crdroidandroid" />
+  <remote name="swiitchoff" fetch="https://github.com/swiitchOFF-miatoll" />
+  <remote name="plugo"      fetch="https://github.com/PLugo-AI" />
+  <remote name="los"        fetch="https://github.com/LineageOS" revision="refs/heads/lineage-24.0" />
+
+  <!-- Device trees (crDroid 17.0) -->
+  <project path="device/xiaomi/miatoll"       name="android_device_xiaomi_miatoll"       remote="crdroid"
+           revision="5a297dbf96498bac71ed9ea2260e9b86e5c03acc" upstream="refs/heads/17.0" />
+  <project path="device/xiaomi/sm6250-common" name="android_device_xiaomi_sm6250-common" remote="crdroid"
+           revision="490d1bbd6fe1470ec7da766bc17d911f61c37257" upstream="refs/heads/17.0" />
+
+  <!-- RedCherry kernel (built from source) -->
+  <project path="kernel/xiaomi/sm6250" name="kernel_xiaomi_sm6250" remote="swiitchoff" clone-depth="1"
+           revision="606346b0b53bd04582a20c7cd946e3c075245719" upstream="refs/heads/17" />
+
+  <!-- MIUI/HyperOS camera (Leica v5.0 Beta 7.3 port): tree and blobs from the port authors -->
+  <project path="device/xiaomi/miuicamera-miatoll" name="device_xiaomi_miuicamera-miatoll" remote="swiitchoff" clone-depth="1"
+           revision="151d7599543ff38bef30f266c139be0ef2a35dda" upstream="refs/heads/17.0" />
+  <project path="vendor/xiaomi/miuicamera-miatoll" name="vendor_xiaomi_miuicamera-miatoll" remote="plugo" clone-depth="1"
+           revision="11ed1d47faaa37a66a80dae8f6005e180b611b49" upstream="refs/heads/17" />
+
+  <!-- Hardware: stock LineageOS 24.0 -->
+  <project path="hardware/xiaomi"        name="android_hardware_xiaomi"        remote="los" />
+  <project path="hardware/sony/timekeep" name="android_hardware_sony_timekeep" remote="los" />
+</manifest>
